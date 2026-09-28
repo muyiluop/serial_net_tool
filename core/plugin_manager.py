@@ -42,26 +42,42 @@ def _parse_version(v) -> tuple:
     return tuple(parts)
 
 
+def builtin_plugin_ids() -> tuple:
+    """内置插件 id 注册表（来自 `plugins/__init__.py`）。
+
+    内置插件按注册表发现而非扫描目录：打包后模块位于 PYZ 归档内，
+    磁盘上没有 `<id>/__init__.py`，目录扫描会得到空列表（"打包后插件为空"）。
+    """
+    try:
+        from ..plugins import BUILTIN
+
+        return tuple(BUILTIN)
+    except Exception:
+        return ()
+
+
 class PluginManager:
     def __init__(self, config=None):
         self.plugins: list = []
         self.config = config
 
     def discover(self, extra_dirs=None):
-        """扫描插件目录并加载，恢复持久化的禁用状态。"""
+        """加载内置插件与用户插件，并恢复持久化的禁用状态。"""
         self.plugins.clear()
+        # 内置插件：按注册表加载（源码与打包环境行为一致）
         base = os.path.join(os.path.dirname(os.path.dirname(__file__)), "plugins")
-        dirs = [base]
-        if extra_dirs:
-            dirs += list(extra_dirs)
-        for d in dirs:
+        for pid in builtin_plugin_ids():
+            self._load(pid, os.path.join(base, pid), builtin=True)
+        # 用户插件：这些目录在磁盘上真实存在，仍按目录扫描
+        for d in extra_dirs or []:
             if not os.path.isdir(d):
                 continue
             for name in sorted(os.listdir(d)):
                 pdir = os.path.join(d, name)
-                init = os.path.join(pdir, "__init__.py")
-                if os.path.isdir(pdir) and os.path.exists(init):
-                    self._load(name, init, builtin=(d == base))
+                if os.path.isdir(pdir) and os.path.exists(
+                    os.path.join(pdir, "__init__.py")
+                ):
+                    self._load(name, pdir, builtin=False)
         # 恢复持久化的禁用状态
         if self.config:
             disabled = self.config.get("disabled_plugins", [])
@@ -82,8 +98,8 @@ class PluginManager:
         except Exception:
             return {}
 
-    def _load(self, pid, init_path, builtin):
-        manifest = self._read_manifest(os.path.dirname(init_path))
+    def _load(self, pid, plugin_dir, builtin):
+        manifest = self._read_manifest(plugin_dir)
         entry = {
             "id": manifest.get("id") or pid,
             "name": manifest.get("name") or pid,
@@ -106,7 +122,7 @@ class PluginManager:
                 mod = importlib.import_module(f"serial_net_tool.plugins.{pid}")
             else:
                 spec = importlib.util.spec_from_file_location(
-                    f"user_plugin_{pid}", init_path
+                    f"user_plugin_{pid}", os.path.join(plugin_dir, "__init__.py")
                 )
                 mod = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(mod)

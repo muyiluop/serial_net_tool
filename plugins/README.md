@@ -63,7 +63,22 @@ TOOL_TYPE = "window"
 
 框架会自动把该 widget 包进 `QDialog`（约 720×600），并管理窗口生命周期与多实例。
 
-### 3. 重启应用
+### 3. 注册为内置插件（仅内置插件需要）
+
+若插件放在本目录（随应用分发），**还必须在 `plugins/__init__.py` 的 `BUILTIN` 中登记 id**：
+
+```python
+BUILTIN = ("codec_tool", "modbus_tool", "reverse", "my_plugin")
+```
+
+原因：打包（PyInstaller）后插件模块位于 PYZ 归档内，磁盘上
+`<_MEIPASS>/serial_net_tool/plugins/<id>/` 只有分发的 `plugin.json`，**没有 `__init__.py`**，
+按目录扫描会得到空列表（表现为"打包后插件为空"）。注册表让源码与打包环境行为一致。
+`tests/test_plugin_registry.py` 会校验注册表与目录一致，漏登记会直接测试失败。
+
+放在应用外的用户插件目录无需登记。
+
+### 4. 重启应用
 
 插件在启动时自动发现并加载；加载失败的插件会被隔离，不影响主程序。
 

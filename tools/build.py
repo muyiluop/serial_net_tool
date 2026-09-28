@@ -50,16 +50,25 @@ HIDDEN_IMPORTS = [
 
 
 def plugin_packages() -> list:
-    """扫描 plugins/ 下的插件包，返回其完整模块名。
+    """内置插件包模块名（读取 `plugins/__init__.py` 的 BUILTIN 注册表）。
 
     PluginManager 通过 importlib 动态导入插件，静态分析看不到这些 import，
     必须显式声明为 hidden import，否则打包后插件会加载失败。
+    注册表是唯一来源，避免与源码目录扫描产生分歧。
     """
-    out = []
-    for path in sorted(glob.glob(os.path.join(ROOT, "plugins", "*"))):
-        if os.path.isdir(path) and os.path.exists(os.path.join(path, "__init__.py")):
-            out.append(f"{PACKAGE}.plugins.{os.path.basename(path)}")
-    return out
+    try:
+        if PARENT not in sys.path:
+            sys.path.insert(0, PARENT)
+        from serial_net_tool.plugins import BUILTIN
+
+        return [f"{PACKAGE}.plugins.{pid}" for pid in BUILTIN]
+    except Exception as e:  # 注册表不可读时退回目录扫描
+        print(f"[build] 警告: 读取插件注册表失败({e})，改为扫描目录")
+        out = []
+        for path in sorted(glob.glob(os.path.join(ROOT, "plugins", "*"))):
+            if os.path.isdir(path) and os.path.exists(os.path.join(path, "__init__.py")):
+                out.append(f"{PACKAGE}.plugins.{os.path.basename(path)}")
+        return out
 
 
 def _data_sep() -> str:
@@ -181,7 +190,11 @@ def _arch() -> str:
 
 
 def rename_with_version(name: str, version: str) -> str:
-    """按 CI 约定重命名产物：<Name>-<version>-<OS>-<arch><ext>。"""
+    """按 CI 约定重命名产物：<Name>-<version>-<OS>-<arch><ext>。
+
+    若目标文件已存在且被占用（例如上一次构建的 exe 仍在运行），
+    则告警并保留未重命名的产物，而不是中断整个打包流程。
+    """
     src = artifact_path(name)
     if not version or not os.path.exists(src):
         return src
@@ -189,11 +202,20 @@ def rename_with_version(name: str, version: str) -> str:
     os_name = platform.system().lower()
     dst = f"{base}-{version}-{os_name}-{_arch()}{ext}"
     if os.path.exists(dst):
-        if os.path.isdir(dst):
-            shutil.rmtree(dst)
-        else:
-            os.remove(dst)
-    shutil.move(src, dst)
+        try:
+            if os.path.isdir(dst):
+                shutil.rmtree(dst)
+            else:
+                os.remove(dst)
+        except PermissionError:
+            print(f"[build] 警告: {dst} 被占用（应用可能正在运行），跳过重命名；")
+            print(f"        产物保留为 {src}")
+            return src
+    try:
+        shutil.move(src, dst)
+    except PermissionError:
+        print(f"[build] 警告: 无法重命名（源文件被占用），产物保留为 {src}")
+        return src
     return dst
 
 
