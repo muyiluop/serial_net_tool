@@ -189,30 +189,39 @@ pub const LIGHT: Palette = Palette {
 };
 
 /// 读取 Windows 注册表判断系统深浅色（失败时按深色）。
+///
+/// 直接调用 `RegGetValueW`，不启动子进程：在 GUI 子系统下 `reg.exe`
+/// 会短暂创建控制台窗口并抢夺焦点，造成"反复弹窗/界面卡住"的观感。
+#[cfg(windows)]
 fn system_is_dark() -> bool {
-    #[cfg(windows)]
-    {
-        use std::process::Command;
-        let output = Command::new("reg")
-            .args([
-                "query",
-                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-                "/v",
-                "AppsUseLightTheme",
-            ])
-            .output();
-        if let Ok(out) = output {
-            let text = String::from_utf8_lossy(&out.stdout);
-            if let Some(line) = text.lines().find(|l| l.contains("AppsUseLightTheme")) {
-                return line.trim().ends_with("0x0");
-            }
-        }
-        true
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
     }
-    #[cfg(not(windows))]
-    {
-        true
-    }
+
+    let subkey = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let value = wide("AppsUseLightTheme");
+    let mut data: u32 = 1;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    // SAFETY: 传入的字符串以 NUL 结尾，缓冲区大小与类型匹配。
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            &mut data as *mut u32 as *mut core::ffi::c_void,
+            &mut size,
+        )
+    };
+    if status == 0 { data == 0 } else { true }
+}
+
+#[cfg(not(windows))]
+fn system_is_dark() -> bool {
+    true
 }
 
 /// 把令牌应用到 egui 样式。

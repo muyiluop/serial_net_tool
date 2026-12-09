@@ -382,84 +382,98 @@ fn row_job(
 }
 
 fn log_view(ui: &mut Ui, lang: Lang, palette: &Palette, s: &mut SessionState) {
+    let rect = ui.available_rect_before_wrap();
+    if rect.height() < 24.0 || rect.width() < 24.0 {
+        return;
+    }
     let visible = s.visible_rows();
-    let frame = egui::Frame::new()
-        .fill(palette.log_bg)
-        .stroke(egui::Stroke::new(1.0, palette.border_soft))
-        .corner_radius(egui::CornerRadius::same(3))
-        .inner_margin(egui::Margin::symmetric(6, 4));
 
-    let area = egui::vec2(ui.available_width(), ui.available_height().max(80.0));
-    ui.allocate_ui_with_layout(area, egui::Layout::top_down(egui::Align::Min), |ui| {
-        frame.show(ui, |ui| {
-            ui.set_min_size(egui::vec2(ui.available_width(), ui.available_height()));
-            if visible.is_empty() {
-                ui.centered_and_justified(|ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.label(
-                            RichText::new(tr(lang, "empty_log"))
-                                .size(12.5)
-                                .color(palette.text_dim),
-                        );
-                        if !s.could_send() {
-                            ui.add_space(4.0);
-                            ui.label(
-                                RichText::new(tr(lang, "empty_hint_short"))
-                                    .size(11.0)
-                                    .color(palette.text_dim.gamma_multiply(0.8)),
-                            );
-                        }
-                    });
-                });
-                return;
-            }
+    // 手动绘制日志容器，保证始终填满分配到的区域（Frame 会自动收缩）
+    let corner = egui::CornerRadius::same(3);
+    ui.painter().rect_filled(rect, corner, palette.log_bg);
+    ui.painter().rect_stroke(
+        rect,
+        corner,
+        egui::Stroke::new(1.0, palette.border_soft),
+        egui::StrokeKind::Inside,
+    );
 
-            if s.wrap {
-                // 换行模式：渲染最后 800 行（避免 5000 行 × 多行布局开销）
-                let start = visible.len().saturating_sub(800);
-                let mut area = egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .stick_to_bottom(s.autoscroll);
-                if let Some(row) = s.scroll_to_row.take()
-                    && let Some(pos) = visible.iter().position(|&i| i == row)
-                {
-                    area = area.vertical_scroll_offset((pos.saturating_sub(4)) as f32 * 34.0);
+    let parent = ui;
+    let inner = rect.shrink2(egui::vec2(7.0, 5.0));
+    let mut ui = parent.new_child(
+        egui::UiBuilder::new()
+            .max_rect(inner)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+
+    if visible.is_empty() {
+        ui.centered_and_justified(|ui| {
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    RichText::new(tr(lang, "empty_log"))
+                        .size(12.5)
+                        .color(palette.text_dim),
+                );
+                if !s.could_send() {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(tr(lang, "empty_hint_short"))
+                            .size(11.0)
+                            .color(palette.text_dim.gamma_multiply(0.8)),
+                    );
                 }
-                area.show(ui, |ui| {
-                    for &idx in &visible[start..] {
-                        let rec = &s.log.all()[idx];
-                        let job = row_job(ui, lang, palette, rec, s.show_timestamp, &s.search);
-                        ui.add(
-                            egui::Label::new(job)
-                                .wrap_mode(egui::TextWrapMode::Wrap)
-                                .selectable(true),
-                        );
-                    }
-                });
-            } else {
-                let mut area = egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .stick_to_bottom(s.autoscroll);
-                if let Some(row) = s.scroll_to_row.take()
-                    && let Some(pos) = visible.iter().position(|&i| i == row)
-                {
-                    area = area.vertical_scroll_offset((pos.saturating_sub(4)) as f32 * ROW_HEIGHT);
-                }
-                area.show_rows(ui, ROW_HEIGHT, visible.len(), |ui, range| {
-                    for row in range {
-                        let idx = visible[row];
-                        let rec = &s.log.all()[idx];
-                        let job = row_job(ui, lang, palette, rec, s.show_timestamp, &s.search);
-                        ui.add(
-                            egui::Label::new(job)
-                                .wrap_mode(egui::TextWrapMode::Truncate)
-                                .selectable(true),
-                        );
-                    }
-                });
+            });
+        });
+        parent.advance_cursor_after_rect(rect);
+        return;
+    }
+
+    if s.wrap {
+        // 换行模式：渲染最后 800 行（避免 5000 行 × 多行布局开销）
+        let start = visible.len().saturating_sub(800);
+        let mut area = egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .stick_to_bottom(s.autoscroll);
+        if let Some(row) = s.scroll_to_row.take()
+            && let Some(pos) = visible.iter().position(|&i| i == row)
+        {
+            area = area.vertical_scroll_offset((pos.saturating_sub(4)) as f32 * 34.0);
+        }
+        area.show(&mut ui, |ui| {
+            for &idx in &visible[start..] {
+                let rec = &s.log.all()[idx];
+                let job = row_job(ui, lang, palette, rec, s.show_timestamp, &s.search);
+                ui.add(
+                    egui::Label::new(job)
+                        .wrap_mode(egui::TextWrapMode::Wrap)
+                        .selectable(true),
+                );
             }
         });
-    });
+    } else {
+        let mut area = egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .stick_to_bottom(s.autoscroll);
+        if let Some(row) = s.scroll_to_row.take()
+            && let Some(pos) = visible.iter().position(|&i| i == row)
+        {
+            area = area.vertical_scroll_offset((pos.saturating_sub(4)) as f32 * ROW_HEIGHT);
+        }
+        area.show_rows(&mut ui, ROW_HEIGHT, visible.len(), |ui, range| {
+            for row in range {
+                let idx = visible[row];
+                let rec = &s.log.all()[idx];
+                let job = row_job(ui, lang, palette, rec, s.show_timestamp, &s.search);
+                ui.add(
+                    egui::Label::new(job)
+                        .wrap_mode(egui::TextWrapMode::Truncate)
+                        .selectable(true),
+                );
+            }
+        });
+    }
+
+    parent.advance_cursor_after_rect(rect);
 }
 
 // ==================== 发送区 ====================

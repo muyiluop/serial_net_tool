@@ -78,6 +78,8 @@ pub struct App {
     layout_init: bool,
 
     ports: Vec<String>,
+    /// 串口枚举放到后台线程，避免启动时阻塞窗口创建
+    ports_rx: Option<crossbeam_channel::Receiver<Vec<String>>>,
     ports_at: Instant,
     theme_check_at: Instant,
 }
@@ -117,10 +119,8 @@ impl App {
             tools_manual: false,
             sidebar_collapsed: false,
             layout_init: false,
-            ports: crate::channel::serial::list_ports()
-                .into_iter()
-                .map(|(n, _)| n)
-                .collect(),
+            ports: Vec::new(),
+            ports_rx: Some(spawn_port_scan()),
             ports_at: Instant::now(),
             theme_check_at: Instant::now(),
         }
@@ -985,19 +985,26 @@ impl App {
                 });
             });
 
-        // ---- 发送区先固定在底部，保证日志始终有空间 ----
+        // ---- 显式布局：发送区固定底部，配置区/日志共享剩余空间 ----
         ui.add_space(4.0);
-        egui::TopBottomPanel::bottom("send_area_panel")
-            .resizable(false)
-            .frame(egui::Frame::new())
-            .show_inside(ui, |ui| {
-                send_recv::send_panel(ui, lang, &palette, encoding, s, actions);
-            });
+        let send_metrics = Metrics::from(ui.ctx().screen_rect().size());
+        let file_extra = if s.file.data.is_some() { 34.0 } else { 0.0 };
+        let avail = ui.available_rect_before_wrap();
+        let send_height = (send_metrics.send_text_height() + 96.0 + file_extra)
+            .min((avail.height() - 140.0).max(120.0));
+        let send_rect = egui::Rect::from_min_max(
+            egui::pos2(avail.min.x, avail.max.y - send_height),
+            avail.max,
+        );
+        let content_rect = egui::Rect::from_min_max(
+            avail.min,
+            egui::pos2(avail.max.x, avail.max.y - send_height - 6.0),
+        );
 
         // ---- 配置区：高度自适应，为日志预留空间 ----
         if !s.collapsed {
             let metrics = Metrics::from(ui.ctx().screen_rect().size());
-            let remaining = ui.available_height();
+            let remaining = content_rect.height();
             let reserved = metrics.log_toolbar_height() + 56.0;
             let cfg_max = (remaining - reserved)
                 .max(remaining * 0.35)
@@ -1070,8 +1077,26 @@ impl App {
             }
         }
 
-        ui.add_space(4.0);
-        send_recv::log_panel(ui, lang, &palette, s, actions);
+        // ---- 日志填满配置区剩余空间 ----
+        let log_top = ui.cursor().min.y.max(content_rect.min.y);
+        let log_rect =
+            egui::Rect::from_min_max(egui::pos2(content_rect.min.x, log_top), content_rect.max);
+        let mut log_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(log_rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        send_recv::log_panel(&mut log_ui, lang, &palette, s, actions);
+
+        // ---- 发送区（固定在底部，高度确定） ----
+        let mut send_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(send_rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        send_recv::send_panel(&mut send_ui, lang, &palette, encoding, s, actions);
+
+        ui.advance_cursor_after_rect(avail);
     }
 
     // ================= 对话框 =================
@@ -1222,17 +1247,22 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // 定时任务：串口热插拔刷新 / system 主题变化
-        if self.ports_at.elapsed() >= Duration::from_secs(2)
+        // 串口枚举在后台线程完成，UI 线程只取结果
+        if let Some(rx) = &self.ports_rx
+            && let Ok(ports) = rx.try_recv()
+        {
+            self.ports = ports;
+            self.ports_rx = None;
+            self.ports_at = Instant::now();
+        }
+        if self.ports_rx.is_none()
+            && self.ports_at.elapsed() >= Duration::from_secs(3)
             && self
                 .sessions
                 .iter()
                 .any(|s| s.session.kind == ChannelKind::Serial)
         {
-            self.ports = crate::channel::serial::list_ports()
-                .into_iter()
-                .map(|(n, _)| n)
-                .collect();
+            self.ports_rx = Some(spawn_port_scan());
             self.ports_at = Instant::now();
         }
         if self.theme_mode == ThemeMode::System
@@ -1344,6 +1374,22 @@ fn session_row(
         status_color,
     );
     response
+}
+
+/// 后台枚举串口（部分机器上 `available_ports()` 会阻塞数百毫秒）。
+fn spawn_port_scan() -> crossbeam_channel::Receiver<Vec<String>> {
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    std::thread::Builder::new()
+        .name("port-scan".into())
+        .spawn(move || {
+            let ports = crate::channel::serial::list_ports()
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect();
+            let _ = tx.send(ports);
+        })
+        .ok();
+    rx
 }
 
 fn kind_glyph(kind: ChannelKind) -> &'static str {
