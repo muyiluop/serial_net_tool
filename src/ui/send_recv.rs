@@ -10,8 +10,9 @@ use crate::theme::Palette;
 use crate::util;
 
 use super::Action;
+use super::icons;
 use super::state::{DataMode, DirFilter, SessionState};
-use super::widgets::{danger_button, dim_label, hline};
+use super::widgets::{Icon, dim_label, hline, icon_button};
 
 const ROW_HEIGHT: f32 = 18.0;
 
@@ -70,10 +71,9 @@ fn log_toolbar(
     s: &mut SessionState,
     actions: &mut Vec<Action>,
 ) {
-    let wide = ui.available_width() > 640.0;
     let stats = format!("RX {}  ·  TX {}", s.log.rx_bytes(), s.log.tx_bytes());
-
     ui.horizontal_wrapped(|ui| {
+        // 显示模式
         dim_label(ui, tr(lang, "display"));
         if ui
             .selectable_label(s.display_mode == DataMode::Ascii, "ASCII")
@@ -90,49 +90,74 @@ fn log_toolbar(
             s.refresh_search();
         }
         ui.separator();
+
         ui.checkbox(&mut s.show_timestamp, tr(lang, "timestamp"));
         ui.checkbox(&mut s.autoscroll, tr(lang, "auto_scroll"));
         ui.separator();
+
         dim_label(ui, tr(lang, "log_filter"));
         egui::ComboBox::from_id_salt("log_filter_combo")
-            .width(88.0)
+            .width(76.0)
             .selected_text(tr(lang, s.filter.label_key()))
             .show_ui(ui, |ui| {
                 for filter in [DirFilter::Both, DirFilter::Tx, DirFilter::Rx] {
                     ui.selectable_value(&mut s.filter, filter, tr(lang, filter.label_key()));
                 }
             });
-        if wide {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new(&stats)
-                        .monospace()
-                        .size(11.0)
-                        .color(palette.text_dim),
-                );
-            });
-        }
-    });
+        ui.separator();
 
-    ui.horizontal_wrapped(|ui| {
+        // 图标操作：暂停 / 清空 / 导出 / 换行（tooltip 说明）
+        let pause_tip = if s.paused {
+            tr(lang, "log_resume")
+        } else {
+            tr(lang, "log_pause")
+        };
+        let pause_icon = if s.paused { Icon::Play } else { Icon::Pause };
+        if icon_button(ui, palette, pause_icon, pause_tip, s.paused).clicked() {
+            s.paused = !s.paused;
+            if s.paused {
+                s.pause_snapshot = Some(s.log.len());
+            } else {
+                s.pause_snapshot = None;
+                s.pending_while_paused = 0;
+            }
+        }
+        if icon_button(ui, palette, Icon::Clear, tr(lang, "clear"), false).clicked() {
+            s.clear_log();
+        }
+        if icon_button(ui, palette, Icon::Export, tr(lang, "export_log"), false).clicked() {
+            actions.push(Action::OpenExport);
+        }
+        if icon_button(ui, palette, Icon::Wrap, tr(lang, "log_wrap"), s.wrap).clicked() {
+            s.wrap = !s.wrap;
+        }
+        ui.separator();
+
+        // 搜索
         let edit = ui.add(
             egui::TextEdit::singleline(&mut s.search)
                 .hint_text(tr(lang, "log_search"))
-                .desired_width(150.0)
+                .desired_width(128.0)
                 .id(search_id(&s.session.id)),
         );
         if edit.changed() {
             s.refresh_search();
         }
         if ui
-            .button("▲")
+            .add(
+                egui::Button::image(icons::chevron_up(palette.text_dim, 12.0))
+                    .min_size(egui::vec2(22.0, 22.0)),
+            )
             .on_hover_text(tr(lang, "log_search_prev"))
             .clicked()
         {
             search_step(s, false);
         }
         if ui
-            .button("▼")
+            .add(
+                egui::Button::image(icons::chevron_down(palette.text_dim, 12.0))
+                    .min_size(egui::vec2(22.0, 22.0)),
+            )
             .on_hover_text(tr(lang, "log_search_next"))
             .clicked()
         {
@@ -149,78 +174,31 @@ fn log_toolbar(
             );
         }
         ui.separator();
-        let pause_text = if s.paused {
-            tr(lang, "log_resume")
-        } else {
-            tr(lang, "log_pause")
-        };
-        if ui.selectable_label(s.paused, pause_text).clicked() {
-            s.paused = !s.paused;
-            if s.paused {
-                s.pause_snapshot = Some(s.log.len());
-            } else {
-                s.pause_snapshot = None;
-                s.pending_while_paused = 0;
-            }
-        }
-        if ui.button(tr(lang, "clear")).clicked() {
-            s.clear_log();
-        }
-        if ui.button(tr(lang, "export_log")).clicked() {
-            actions.push(Action::OpenExport);
-        }
-        // 宽屏：把换行/上限并入第二行，整体少一行
-        if wide {
-            ui.separator();
-            ui.checkbox(&mut s.wrap, tr(lang, "log_wrap"));
-            dim_label(ui, tr(lang, "log_max_lines"));
-            let mut max_lines = s.max_lines as u64;
-            if ui
-                .add(
-                    egui::DragValue::new(&mut max_lines)
-                        .range(100..=200000)
-                        .speed(100.0),
-                )
-                .changed()
-            {
-                s.max_lines = max_lines as usize;
-                s.log.set_max_lines(s.max_lines);
-            }
-        }
-    });
 
-    // 窄窗口才需要第三行；宽屏把统计并入第一行，减少一行高度
-    if !wide {
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut s.wrap, tr(lang, "log_wrap"));
-            dim_label(ui, tr(lang, "log_max_lines"));
-            let mut max_lines = s.max_lines as u64;
-            if ui
-                .add(
-                    egui::DragValue::new(&mut max_lines)
-                        .range(100..=200000)
-                        .speed(100.0),
-                )
-                .changed()
-            {
-                s.max_lines = max_lines as usize;
-                s.log.set_max_lines(s.max_lines);
-            }
-            ui.label(
-                RichText::new(&stats)
+        dim_label(ui, tr(lang, "log_max_lines"));
+        ui.add(
+            egui::DragValue::new(&mut s.max_lines)
+                .range(100..=200000)
+                .speed(100.0),
+        )
+        .on_hover_text(tr(lang, "log_max_lines"));
+        ui.add(
+            egui::Label::new(
+                RichText::new(stats)
                     .monospace()
                     .size(11.0)
                     .color(palette.text_dim),
+            )
+            .wrap_mode(egui::TextWrapMode::Extend),
+        );
+        if s.paused && s.pending_while_paused > 0 {
+            ui.label(
+                RichText::new(format!("+{}", s.pending_while_paused))
+                    .size(11.0)
+                    .color(palette.warn),
             );
-            if s.paused && s.pending_while_paused > 0 {
-                ui.label(
-                    RichText::new(format!("+{}", s.pending_while_paused))
-                        .size(11.0)
-                        .color(palette.warn),
-                );
-            }
-        });
-    }
+        }
+    });
 }
 
 fn search_id(session_id: &str) -> egui::Id {
@@ -516,27 +494,18 @@ fn send_area(
 
             ui.add_space(4.0);
 
-            // 参数行（窄窗口自动换行）
+            // 单行工具条：参数 + 操作，窄窗口自动换行
             ui.horizontal_wrapped(|ui| {
                 mode_controls(ui, lang, s);
                 ui.separator();
-                timer_controls(ui, lang, s);
+                timer_controls(ui, lang, palette, s);
                 peer_controls(ui, lang, s);
-            });
-            // 操作行：左侧字节数，右侧按钮（窄窗口也不拆散主操作）
-            ui.horizontal(|ui| {
+                ui.separator();
                 let count = util::count_bytes(&s.send_text, s.tx_mode.code(), encoding);
                 dim_label(ui, &format!("{} {} B", tr(lang, "bytes"), count));
-                if !s.last_error.is_empty()
-                    && danger_button(ui, palette, &format!("⚠ {}", s.last_error)).clicked()
-                {
-                    s.last_error.clear();
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    send_button(ui, lang, palette, encoding, s, actions);
-                    file_button(ui, lang, s, actions);
-                    record_button(ui, lang, s, actions);
-                });
+                record_button(ui, lang, palette, s, actions);
+                file_button(ui, lang, palette, s, actions);
+                send_button(ui, lang, palette, encoding, s, actions);
             });
 
             if s.file.data.is_some() {
@@ -570,7 +539,7 @@ fn mode_controls(ui: &mut Ui, lang: Lang, s: &mut SessionState) {
     }
 }
 
-fn timer_controls(ui: &mut Ui, lang: Lang, s: &mut SessionState) {
+fn timer_controls(ui: &mut Ui, lang: Lang, palette: &Palette, s: &mut SessionState) {
     ui.checkbox(&mut s.periodic, tr(lang, "periodic"));
     ui.add(
         egui::DragValue::new(&mut s.interval_ms)
@@ -578,12 +547,12 @@ fn timer_controls(ui: &mut Ui, lang: Lang, s: &mut SessionState) {
             .speed(50.0)
             .suffix(" ms"),
     );
-    let timer_text = if s.timer_running {
-        tr(lang, "stop_timer")
+    let (icon, tip) = if s.timer_running {
+        (Icon::Pause, tr(lang, "stop_timer"))
     } else {
-        tr(lang, "start_timer")
+        (Icon::Play, tr(lang, "start_timer"))
     };
-    if ui.button(timer_text).clicked() {
+    if icon_button(ui, palette, icon, tip, s.timer_running).clicked() {
         if s.timer_running {
             s.stop_timer();
         } else {
@@ -638,9 +607,12 @@ fn send_button(
     if ui
         .add_enabled(
             enabled,
-            egui::Button::new(RichText::new(tr(lang, "send")).color(palette.accent_text))
-                .fill(palette.primary)
-                .min_size(egui::vec2(88.0, 26.0)),
+            egui::Button::image_and_text(
+                super::icons::send(palette.accent_text, 13.0),
+                RichText::new(tr(lang, "send")).color(palette.accent_text),
+            )
+            .fill(palette.primary)
+            .min_size(egui::vec2(82.0, 24.0)),
         )
         .clicked()
     {
@@ -651,10 +623,16 @@ fn send_button(
     }
 }
 
-fn file_button(ui: &mut Ui, lang: Lang, s: &mut SessionState, actions: &mut Vec<Action>) {
+fn file_button(
+    ui: &mut Ui,
+    lang: Lang,
+    palette: &Palette,
+    s: &mut SessionState,
+    actions: &mut Vec<Action>,
+) {
     let enabled = s.could_send();
     ui.add_enabled_ui(enabled, |ui| {
-        if ui.button(tr(lang, "select_file")).clicked()
+        if icon_button(ui, palette, Icon::File, tr(lang, "select_file"), false).clicked()
             && let Some(path) = rfd::FileDialog::new().pick_file()
         {
             match std::fs::read(&path) {
@@ -674,12 +652,14 @@ fn file_button(ui: &mut Ui, lang: Lang, s: &mut SessionState, actions: &mut Vec<
     });
 }
 
-fn record_button(ui: &mut Ui, lang: Lang, s: &mut SessionState, actions: &mut Vec<Action>) {
-    if ui
-        .button(tr(lang, "record_current"))
-        .on_hover_text(tr(lang, "record_current"))
-        .clicked()
-    {
+fn record_button(
+    ui: &mut Ui,
+    lang: Lang,
+    palette: &Palette,
+    s: &mut SessionState,
+    actions: &mut Vec<Action>,
+) {
+    if icon_button(ui, palette, Icon::Record, tr(lang, "record_current"), false).clicked() {
         if s.send_text.trim().is_empty() {
             actions.push(Action::Status(tr(lang, "records_no_content").to_owned()));
         } else {

@@ -13,6 +13,7 @@ chrono = "0.4.45"
 crossbeam-channel = "0.5.17"
 eframe = "0.31.1"
 egui = "0.31.1"
+egui_extras = { version = "0.31.1", features = ["svg"] }
 encoding_rs = "0.8.44"
 percent-encoding = "2.3.2"
 regex = "1.13.2"

@@ -49,6 +49,7 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(move |cc| {
             theme::install_fonts(&cc.egui_ctx);
+            egui_extras::install_image_loaders(&cc.egui_ctx);
             theme::apply_style(&cc.egui_ctx, &palette);
             let mut app = App::new(config, lang, theme_mode, palette);
             app.refresh_theme(&cc.egui_ctx);

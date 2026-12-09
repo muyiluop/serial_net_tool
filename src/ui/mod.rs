@@ -2,6 +2,7 @@
 
 mod config_form;
 mod dialogs;
+mod icons;
 mod layout;
 mod mqtt_panel;
 mod params;
@@ -551,7 +552,10 @@ impl App {
     ) {
         ui.horizontal(|ui| {
             if ui
-                .add(egui::Button::new(RichText::new("«").size(13.0)).frame(false))
+                .add(egui::Button::image(icons::chevron_left(
+                    palette.text_dim,
+                    icons::TOOLBAR,
+                )))
                 .on_hover_text(tr(lang, "session_tree"))
                 .clicked()
             {
@@ -560,7 +564,10 @@ impl App {
             ui.label(RichText::new(tr(lang, "session_tree")).size(13.0).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .add(egui::Button::new("＋").min_size(egui::vec2(26.0, 22.0)))
+                    .add(
+                        egui::Button::image(icons::plus(palette.text_dim, icons::TOOLBAR))
+                            .min_size(egui::vec2(26.0, 22.0)),
+                    )
                     .on_hover_text(tr(lang, "add_session"))
                     .clicked()
                 {
@@ -574,11 +581,9 @@ impl App {
         let mut double_clicked: Option<usize> = None;
         let mut ctx_action: Option<Action> = None;
 
-        let list_height = (ui.available_height() - 74.0).max(80.0);
         egui::ScrollArea::vertical()
             .id_salt("session_list")
             .auto_shrink([false, false])
-            .max_height(list_height)
             .show(ui, |ui| {
                 for (idx, session) in self.sessions.iter().enumerate() {
                     let selected = self.selected == Some(idx);
@@ -586,7 +591,7 @@ impl App {
                         ui,
                         palette,
                         selected,
-                        kind_glyph(session.session.kind),
+                        session.session.kind,
                         &session.session.name,
                         palette.status_color(session.status),
                     );
@@ -632,53 +637,6 @@ impl App {
         if let Some(action) = ctx_action {
             actions.push(action);
         }
-
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            let can = self.selected_index().is_some();
-            let is_open = self
-                .selected_index()
-                .map(|i| self.sessions[i].is_open())
-                .unwrap_or(false);
-            let label = if is_open {
-                tr(lang, "close")
-            } else {
-                tr(lang, "toggle")
-            };
-            if ui
-                .add_enabled(
-                    can,
-                    egui::Button::new(label).min_size(egui::vec2(ui.available_width(), 26.0)),
-                )
-                .clicked()
-                && let Some(idx) = self.selected_index()
-            {
-                actions.push(Action::ToggleSession(idx));
-            }
-            ui.horizontal(|ui| {
-                let half = ((ui.available_width() - 6.0) / 2.0).max(60.0);
-                if ui
-                    .add_enabled(
-                        can,
-                        egui::Button::new(tr(lang, "rename")).min_size(egui::vec2(half, 24.0)),
-                    )
-                    .clicked()
-                    && let Some(idx) = self.selected_index()
-                {
-                    actions.push(Action::RenameSession(idx));
-                }
-                if ui
-                    .add_enabled(
-                        can,
-                        egui::Button::new(RichText::new(tr(lang, "delete")).color(palette.err))
-                            .min_size(egui::vec2(half, 24.0)),
-                    )
-                    .clicked()
-                    && let Some(idx) = self.selected_index()
-                {
-                    actions.push(Action::DeleteSession(idx));
-                }
-            });
-        });
     }
 
     /// 折叠侧栏：图标轨道，节省横向空间。
@@ -689,9 +647,12 @@ impl App {
         palette: &Palette,
         actions: &mut Vec<Action>,
     ) {
-        ui.vertical_centered(|ui| {
+        ui.horizontal(|ui| {
             if ui
-                .add(egui::Button::new(RichText::new("»").size(14.0)).frame(false))
+                .add(egui::Button::image(icons::chevron_right(
+                    palette.text_dim,
+                    icons::TOOLBAR,
+                )))
                 .on_hover_text(tr(lang, "session_tree"))
                 .clicked()
             {
@@ -702,11 +663,28 @@ impl App {
 
         let mut clicked: Option<usize> = None;
         let mut double_clicked: Option<usize> = None;
+        let mut ctx_action: Option<Action> = None;
         egui::ScrollArea::vertical()
             .id_salt("session_rail")
             .auto_shrink([false, false])
-            .max_height((ui.available_height() - 116.0).max(80.0))
             .show(ui, |ui| {
+                // 新建会话
+                let (add_rect, add_resp) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 30.0),
+                    egui::Sense::click(),
+                );
+                if add_resp.hovered() {
+                    ui.painter().rect_filled(add_rect, 3.0, palette.sel_hover);
+                }
+                icons::plus(palette.text_dim, icons::SESSION).paint_at(
+                    ui,
+                    egui::Rect::from_center_size(add_rect.center(), egui::vec2(16.0, 16.0)),
+                );
+                if add_resp.on_hover_text(tr(lang, "add_session")).clicked() {
+                    actions.push(Action::NewSession);
+                }
+                ui.add_space(4.0);
+
                 for (idx, session) in self.sessions.iter().enumerate() {
                     let selected = self.selected == Some(idx);
                     let (rect, response) = ui.allocate_exact_size(
@@ -718,15 +696,9 @@ impl App {
                     } else if response.hovered() {
                         ui.painter().rect_filled(rect, 3.0, palette.sel_hover);
                     }
-                    let badge = egui::Rect::from_center_size(rect.center(), egui::vec2(20.0, 18.0));
-                    ui.painter().rect_filled(badge, 3.0, palette.panel);
-                    ui.painter().text(
-                        badge.center(),
-                        egui::Align2::CENTER_CENTER,
-                        kind_glyph(session.session.kind),
-                        egui::FontId::monospace(11.0),
-                        palette.text_dim,
-                    );
+                    let badge = egui::Rect::from_center_size(rect.center(), egui::vec2(18.0, 18.0));
+                    icons::kind(session.session.kind, palette.text_dim, icons::SESSION)
+                        .paint_at(ui, badge);
                     ui.painter().circle_filled(
                         rect.right_top() + egui::vec2(-7.0, 7.0),
                         2.5,
@@ -744,6 +716,29 @@ impl App {
                     if response.double_clicked() {
                         double_clicked = Some(idx);
                     }
+                    response.context_menu(|ui| {
+                        let open = session.is_open();
+                        if ui
+                            .button(if open {
+                                tr(lang, "close")
+                            } else {
+                                tr(lang, "open")
+                            })
+                            .clicked()
+                        {
+                            ctx_action = Some(Action::ToggleSession(idx));
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if ui.button(tr(lang, "rename")).clicked() {
+                            ctx_action = Some(Action::RenameSession(idx));
+                            ui.close_menu();
+                        }
+                        if ui.button(tr(lang, "delete")).clicked() {
+                            ctx_action = Some(Action::DeleteSession(idx));
+                            ui.close_menu();
+                        }
+                    });
                     ui.add_space(2.0);
                 }
             });
@@ -754,60 +749,9 @@ impl App {
         if let Some(idx) = double_clicked {
             actions.push(Action::ToggleSession(idx));
         }
-
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            let can = self.selected_index().is_some();
-            let is_open = self
-                .selected_index()
-                .map(|i| self.sessions[i].is_open())
-                .unwrap_or(false);
-            if ui
-                .add_enabled(
-                    can,
-                    egui::Button::new(if is_open { "■" } else { "▶" })
-                        .min_size(egui::vec2(ui.available_width(), 24.0)),
-                )
-                .on_hover_text(if is_open {
-                    tr(lang, "close")
-                } else {
-                    tr(lang, "open")
-                })
-                .clicked()
-                && let Some(idx) = self.selected_index()
-            {
-                actions.push(Action::ToggleSession(idx));
-            }
-            if ui
-                .add_enabled(
-                    can,
-                    egui::Button::new(RichText::new("×").color(palette.err))
-                        .min_size(egui::vec2(ui.available_width(), 22.0)),
-                )
-                .on_hover_text(tr(lang, "delete"))
-                .clicked()
-                && let Some(idx) = self.selected_index()
-            {
-                actions.push(Action::DeleteSession(idx));
-            }
-            if ui
-                .add_enabled(
-                    can,
-                    egui::Button::new("R").min_size(egui::vec2(ui.available_width(), 22.0)),
-                )
-                .on_hover_text(tr(lang, "rename"))
-                .clicked()
-                && let Some(idx) = self.selected_index()
-            {
-                actions.push(Action::RenameSession(idx));
-            }
-            if ui
-                .add(egui::Button::new("＋").min_size(egui::vec2(ui.available_width(), 24.0)))
-                .on_hover_text(tr(lang, "add_session"))
-                .clicked()
-            {
-                actions.push(Action::NewSession);
-            }
-        });
+        if let Some(action) = ctx_action {
+            actions.push(action);
+        }
     }
 
     fn tools_sidebar(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
@@ -831,7 +775,10 @@ impl App {
                     ui.label(RichText::new(tr(lang, "tools")).size(13.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .add(egui::Button::new("×").frame(false))
+                            .add(egui::Button::image(icons::close(
+                                palette.text_dim,
+                                icons::TOOLBAR,
+                            )))
                             .on_hover_text(tr(lang, "tools_panel"))
                             .clicked()
                         {
@@ -1323,7 +1270,7 @@ fn session_row(
     ui: &mut Ui,
     palette: &Palette,
     selected: bool,
-    glyph: &str,
+    kind: ChannelKind,
     name: &str,
     status_color: egui::Color32,
 ) -> egui::Response {
@@ -1342,19 +1289,12 @@ fn session_row(
     } else if response.hovered() {
         ui.painter().rect_filled(rect, 2.0, palette.sel_hover);
     }
-    // 类型徽标（字母），避免冷僻符号在部分字体下变成方框
+    // 类型图标（Lucide SVG）
     let badge = egui::Rect::from_center_size(
         rect.left_center() + egui::vec2(16.0, 0.0),
-        egui::vec2(18.0, 16.0),
+        egui::vec2(16.0, 16.0),
     );
-    ui.painter().rect_filled(badge, 3.0, palette.panel);
-    ui.painter().text(
-        badge.center(),
-        egui::Align2::CENTER_CENTER,
-        glyph,
-        egui::FontId::monospace(10.5),
-        palette.text_dim,
-    );
+    icons::kind(kind, palette.text_dim, icons::SESSION).paint_at(ui, badge);
 
     let clip = egui::Rect::from_min_max(
         egui::pos2(rect.left() + 30.0, rect.top()),
@@ -1390,16 +1330,6 @@ fn spawn_port_scan() -> crossbeam_channel::Receiver<Vec<String>> {
         })
         .ok();
     rx
-}
-
-fn kind_glyph(kind: ChannelKind) -> &'static str {
-    match kind {
-        ChannelKind::Serial => "S",
-        ChannelKind::TcpClient => "C",
-        ChannelKind::TcpServer => "L",
-        ChannelKind::Udp => "U",
-        ChannelKind::Mqtt => "M",
-    }
 }
 
 impl Config {

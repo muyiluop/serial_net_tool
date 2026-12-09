@@ -1,6 +1,6 @@
 //! 通用 UI 小组件：徽标、字段块、分区标题。
 
-use egui::{RichText, Ui};
+use egui::{Color32, RichText, Ui};
 
 use crate::model::ChannelStatus;
 use crate::theme::Palette;
@@ -45,11 +45,6 @@ pub fn primary_button(ui: &mut Ui, palette: &Palette, text: &str) -> egui::Respo
     ui.add(button)
 }
 
-/// 危险操作按钮（红字）。
-pub fn danger_button(ui: &mut Ui, palette: &Palette, text: &str) -> egui::Response {
-    ui.add(egui::Button::new(RichText::new(text).color(palette.err)))
-}
-
 /// 暗色提示文字。
 pub fn dim_label(ui: &mut Ui, text: &str) {
     ui.label(
@@ -86,4 +81,52 @@ pub fn qos_combo(ui: &mut Ui, id: egui::Id, value: &mut u8) -> bool {
             }
         });
     changed
+}
+
+/// 工具条用的矢量小图标（避免依赖字体里是否收录某个符号）。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Icon {
+    Play,
+    Pause,
+    Clear,
+    Export,
+    Wrap,
+    Record,
+    File,
+}
+
+/// 22×22 图标按钮，带 tooltip 与激活态。
+pub fn icon_button(
+    ui: &mut Ui,
+    palette: &Palette,
+    icon: Icon,
+    tooltip: &str,
+    active: bool,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(26.0, 22.0), egui::Sense::click());
+    if active {
+        ui.painter().rect_filled(rect, 3.0, palette.sel_bg);
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, 3.0, palette.sel_hover);
+    }
+    let color = if active {
+        palette.accent
+    } else {
+        palette.text_dim
+    };
+    icon_image(icon, color).paint_at(ui, rect.shrink(6.0));
+    response.on_hover_text(tooltip)
+}
+
+fn icon_image(icon: Icon, color: Color32) -> egui::Image<'static> {
+    use super::icons;
+    match icon {
+        Icon::Play => icons::play(color, icons::TOOLBAR),
+        Icon::Pause => icons::pause(color, icons::TOOLBAR),
+        Icon::Clear => icons::trash(color, icons::TOOLBAR),
+        Icon::Export => icons::download(color, icons::TOOLBAR),
+        Icon::Wrap => icons::wrap(color, icons::TOOLBAR),
+        Icon::Record => icons::bookmark(color, icons::TOOLBAR),
+        Icon::File => icons::file(color, icons::TOOLBAR),
+    }
 }
