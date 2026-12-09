@@ -1,39 +1,86 @@
 //! 会话配置表单（对应 Python 版 ui/session_config.py）。
+//!
+//! 响应式：按可用宽度自动 1–5 列，控件宽度随列宽填充，大窗口不浪费、小窗口不堆叠。
 
 use egui::{RichText, Ui};
 
 use crate::i18n::{Lang, tr};
 use crate::model::ChannelKind;
 
+use super::layout::Metrics;
 use super::params::Params;
-use super::widgets::{dim_label, field};
+use super::widgets::dim_label;
 
-const CTRL_W: f32 = 170.0;
-
-fn combo(ui: &mut Ui, id: &str, value: &mut String, options: &[&str]) {
-    egui::ComboBox::from_id_salt(id)
-        .width(CTRL_W)
-        .selected_text(value.clone())
-        .show_ui(ui, |ui| {
-            for opt in options {
-                ui.selectable_value(value, (*opt).to_owned(), *opt);
-            }
-        });
+/// 表单字段类型（借用地引用参数，渲染后再统一写回）。
+enum Field<'a> {
+    Text {
+        value: &'a mut String,
+        hint: &'static str,
+    },
+    Password {
+        value: &'a mut String,
+    },
+    Port {
+        value: &'a mut String,
+    },
+    Baud {
+        value: &'a mut String,
+    },
+    Combo {
+        value: &'a mut String,
+        options: &'static [&'static str],
+    },
+    ComboU8 {
+        value: &'a mut u8,
+        options: &'static [(u8, &'static str)],
+    },
+    Spin {
+        value: &'a mut u16,
+        range: std::ops::RangeInclusive<u16>,
+    },
+    SpinU64 {
+        value: &'a mut u64,
+        range: std::ops::RangeInclusive<u64>,
+    },
+    Options {
+        a: (&'static str, &'a mut bool),
+        b: (&'static str, &'a mut bool),
+    },
+    Check {
+        label: &'static str,
+        value: &'a mut bool,
+    },
 }
 
-fn text_field(ui: &mut Ui, value: &mut String, hint: &str) {
-    ui.add_sized(
-        [CTRL_W, 22.0],
-        egui::TextEdit::singleline(value).hint_text(hint),
-    );
+struct Row<'a> {
+    label: &'static str,
+    field: Field<'a>,
+    enabled: bool,
 }
 
-fn spin_u16(ui: &mut Ui, value: &mut u16, range: std::ops::RangeInclusive<u16>) {
-    ui.add_sized(
-        [CTRL_W, 22.0],
-        egui::DragValue::new(value).range(range).speed(1),
-    );
+impl<'a> Row<'a> {
+    fn new(label: &'static str, field: Field<'a>) -> Self {
+        Self {
+            label,
+            field,
+            enabled: true,
+        }
+    }
+
+    fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
 }
+
+const PKT_MODES: &[&str] = &["none", "timeout", "delimiter", "length_prefix"];
+const ENDIANS: &[&str] = &["big", "little"];
+const DATA_BITS: &[&str] = &["8", "7", "6", "5"];
+const PARITIES: &[&str] = &["N", "E", "O", "M", "S"];
+const STOP_BITS: &[&str] = &["1", "1.5", "2"];
+const BAUD_RATES: &[&str] = &[
+    "9600", "19200", "38400", "57600", "115200", "230400", "460800", "921600",
+];
 
 /// 渲染表单；返回配置是否有改动。
 pub fn show(
@@ -43,303 +90,218 @@ pub fn show(
     params: &mut Params,
     enabled: bool,
     ports: &[String],
+    salt: &str,
 ) -> bool {
-    let mut changed = false;
-    ui.add_enabled_ui(enabled, |ui| {
-        egui::Grid::new("session_cfg_grid")
-            .num_columns(2)
-            .spacing([16.0, 8.0])
-            .show(ui, |ui| {
-                match kind {
-                    ChannelKind::Serial => {
-                        // 端口：文本可直接输入 + 下拉选择已枚举端口
-                        field(ui, tr(lang, "port"), |ui| {
-                            ui.horizontal(|ui| {
-                                let before = params.port.clone();
-                                ui.add_sized(
-                                    [104.0, 22.0],
-                                    egui::TextEdit::singleline(&mut params.port).hint_text("COM1"),
-                                );
-                                egui::ComboBox::from_id_salt("cfg_serial_port")
-                                    .width(46.0)
-                                    .selected_text("")
-                                    .show_ui(ui, |ui| {
-                                        if ports.is_empty() {
-                                            ui.label("—");
-                                        }
-                                        for port in ports {
-                                            ui.selectable_value(
-                                                &mut params.port,
-                                                port.clone(),
-                                                port,
-                                            );
-                                        }
-                                    });
-                                changed |= before != params.port;
-                            });
-                        });
-                        field(ui, tr(lang, "baud"), |ui| {
-                            ui.horizontal(|ui| {
-                                let before = params.baud.clone();
-                                ui.add_sized(
-                                    [104.0, 22.0],
-                                    egui::TextEdit::singleline(&mut params.baud)
-                                        .hint_text("115200"),
-                                );
-                                egui::ComboBox::from_id_salt("cfg_baud")
-                                    .width(46.0)
-                                    .selected_text("")
-                                    .show_ui(ui, |ui| {
-                                        for rate in [
-                                            "9600", "19200", "38400", "57600", "115200", "230400",
-                                            "460800", "921600",
-                                        ] {
-                                            ui.selectable_value(
-                                                &mut params.baud,
-                                                rate.to_owned(),
-                                                rate,
-                                            );
-                                        }
-                                    });
-                                changed |= before != params.baud;
-                            });
-                        });
-                        ui.end_row();
+    let width = ui.available_width();
+    let metrics = Metrics::from(ui.ctx().screen_rect().size());
+    let columns = metrics.config_columns(width);
+    let field_width = metrics.field_width(width, columns);
 
-                        field(ui, tr(lang, "bytesize"), |ui| {
-                            let before = params.bytesize.clone();
-                            combo(
-                                ui,
-                                "cfg_bytesize",
-                                &mut params.bytesize,
-                                &["8", "7", "6", "5"],
-                            );
-                            changed |= before != params.bytesize;
-                        });
-                        field(ui, tr(lang, "parity"), |ui| {
-                            let before = params.parity.clone();
-                            combo(
-                                ui,
-                                "cfg_parity",
-                                &mut params.parity,
-                                &["N", "E", "O", "M", "S"],
-                            );
-                            changed |= before != params.parity;
-                        });
-                        ui.end_row();
-
-                        field(ui, tr(lang, "stopbits"), |ui| {
-                            let before = params.stopbits.clone();
-                            combo(ui, "cfg_stopbits", &mut params.stopbits, &["1", "1.5", "2"]);
-                            changed |= before != params.stopbits;
-                        });
-                        field(ui, tr(lang, "flow_control"), |ui| {
-                            ui.horizontal(|ui| {
-                                changed |= ui.checkbox(&mut params.xonxoff, "XON/XOFF").changed();
-                                changed |= ui.checkbox(&mut params.rtscts, "RTS/CTS").changed();
-                            });
-                        });
-                        ui.end_row();
-                    }
-                    ChannelKind::TcpClient => {
-                        field(ui, tr(lang, "host"), |ui| {
-                            let before = params.host.clone();
-                            text_field(ui, &mut params.host, "127.0.0.1");
-                            changed |= before != params.host;
-                        });
-                        field(ui, tr(lang, "port"), |ui| {
-                            let before = params.net_port;
-                            spin_u16(ui, &mut params.net_port, 0..=65535);
-                            changed |= before != params.net_port;
-                        });
-                        ui.end_row();
-                        changed |= pkt_fields(ui, lang, params);
-                    }
-                    ChannelKind::TcpServer => {
-                        field(ui, tr(lang, "listen_port"), |ui| {
-                            let before = params.net_port;
-                            spin_u16(ui, &mut params.net_port, 0..=65535);
-                            changed |= before != params.net_port;
-                        });
-                        ui.end_row();
-                        changed |= pkt_fields(ui, lang, params);
-                    }
-                    ChannelKind::Udp => {
-                        field(ui, tr(lang, "host"), |ui| {
-                            let before = params.host.clone();
-                            text_field(ui, &mut params.host, "127.0.0.1");
-                            changed |= before != params.host;
-                        });
-                        field(ui, tr(lang, "port"), |ui| {
-                            let before = params.net_port;
-                            spin_u16(ui, &mut params.net_port, 0..=65535);
-                            changed |= before != params.net_port;
-                        });
-                        ui.end_row();
-
-                        field(ui, tr(lang, "local_port"), |ui| {
-                            let before = params.local_port;
-                            spin_u16(ui, &mut params.local_port, 0..=65535);
-                            changed |= before != params.local_port;
-                        });
-                        field(ui, tr(lang, "options"), |ui| {
-                            ui.horizontal(|ui| {
-                                changed |= ui
-                                    .checkbox(&mut params.broadcast, tr(lang, "broadcast"))
-                                    .changed();
-                                changed |= ui
-                                    .checkbox(&mut params.multicast, tr(lang, "multicast"))
-                                    .changed();
-                            });
-                        });
-                        ui.end_row();
-
-                        field(ui, tr(lang, "multicast_group"), |ui| {
-                            ui.add_enabled_ui(params.multicast, |ui| {
-                                let before = params.multicast_group.clone();
-                                text_field(ui, &mut params.multicast_group, "239.0.0.1");
-                                changed |= before != params.multicast_group;
-                            });
-                        });
-                        field(ui, tr(lang, "multicast_iface"), |ui| {
-                            ui.add_enabled_ui(params.multicast, |ui| {
-                                let before = params.multicast_iface.clone();
-                                text_field(ui, &mut params.multicast_iface, "0.0.0.0");
-                                changed |= before != params.multicast_iface;
-                            });
-                        });
-                        ui.end_row();
-                    }
-                    ChannelKind::Mqtt => {
-                        field(ui, tr(lang, "broker_addr"), |ui| {
-                            let before = params.host.clone();
-                            text_field(ui, &mut params.host, "test.mosquitto.org");
-                            changed |= before != params.host;
-                        });
-                        field(ui, tr(lang, "port"), |ui| {
-                            let before = params.net_port;
-                            spin_u16(ui, &mut params.net_port, 0..=65535);
-                            changed |= before != params.net_port;
-                        });
-                        ui.end_row();
-
-                        field(ui, tr(lang, "client_id"), |ui| {
-                            let before = params.client_id.clone();
-                            text_field(ui, &mut params.client_id, "serial_net_tool");
-                            changed |= before != params.client_id;
-                        });
-                        field(ui, tr(lang, "keepalive"), |ui| {
-                            let before = params.keepalive;
-                            spin_u16(ui, &mut params.keepalive, 5..=3600);
-                            changed |= before != params.keepalive;
-                        });
-                        ui.end_row();
-
-                        field(ui, tr(lang, "username"), |ui| {
-                            let before = params.username.clone();
-                            text_field(ui, &mut params.username, "");
-                            changed |= before != params.username;
-                        });
-                        field(ui, tr(lang, "password"), |ui| {
-                            let before = params.password.clone();
-                            ui.add_sized(
-                                [CTRL_W, 22.0],
-                                egui::TextEdit::singleline(&mut params.password).password(true),
-                            );
-                            changed |= before != params.password;
-                        });
-                        ui.end_row();
-
-                        field(ui, tr(lang, "options"), |ui| {
-                            changed |= ui
-                                .checkbox(&mut params.use_tls, tr(lang, "use_tls"))
-                                .changed();
-                        });
-                        ui.end_row();
-                    }
-                }
-            });
-    });
-    changed
-}
-
-/// 粘包重组字段。
-fn pkt_fields(ui: &mut Ui, lang: Lang, params: &mut Params) -> bool {
-    let mut changed = false;
-    ui.end_row();
-    field(ui, tr(lang, "pkt_mode"), |ui| {
-        let mut mode = params.pkt.mode.clone();
-        combo(
-            ui,
-            "cfg_pkt_mode",
-            &mut mode,
-            &["none", "timeout", "delimiter", "length_prefix"],
-        );
-        if mode != params.pkt.mode {
-            params.pkt.mode = mode;
-            changed = true;
+    let mut rows: Vec<Row> = Vec::new();
+    match kind {
+        ChannelKind::Serial => {
+            rows.push(Row::new(
+                tr(lang, "port"),
+                Field::Port {
+                    value: &mut params.port,
+                },
+            ));
+            rows.push(Row::new(
+                tr(lang, "baud"),
+                Field::Baud {
+                    value: &mut params.baud,
+                },
+            ));
+            rows.push(Row::new(
+                tr(lang, "bytesize"),
+                Field::Combo {
+                    value: &mut params.bytesize,
+                    options: DATA_BITS,
+                },
+            ));
+            rows.push(Row::new(
+                tr(lang, "parity"),
+                Field::Combo {
+                    value: &mut params.parity,
+                    options: PARITIES,
+                },
+            ));
+            rows.push(Row::new(
+                tr(lang, "stopbits"),
+                Field::Combo {
+                    value: &mut params.stopbits,
+                    options: STOP_BITS,
+                },
+            ));
+            rows.push(Row::new(
+                tr(lang, "flow_control"),
+                Field::Options {
+                    a: ("XON/XOFF", &mut params.xonxoff),
+                    b: ("RTS/CTS", &mut params.rtscts),
+                },
+            ));
         }
-    });
-    field(ui, tr(lang, "pkt_idle_ms"), |ui| {
-        ui.add_enabled_ui(params.pkt.mode == "timeout", |ui| {
-            let before = params.pkt.idle_ms;
-            ui.add_sized(
-                [CTRL_W, 22.0],
-                egui::DragValue::new(&mut params.pkt.idle_ms).range(1..=10000),
+        ChannelKind::TcpClient => {
+            rows.push(Row::new(
+                tr(lang, "host"),
+                Field::Text {
+                    value: &mut params.host,
+                    hint: "127.0.0.1",
+                },
+            ));
+            rows.push(Row::new(
+                tr(lang, "port"),
+                Field::Spin {
+                    value: &mut params.net_port,
+                    range: 0..=65535,
+                },
+            ));
+            rows.extend(pkt_rows(lang, &mut params.pkt));
+        }
+        ChannelKind::TcpServer => {
+            rows.push(Row::new(
+                tr(lang, "listen_port"),
+                Field::Spin {
+                    value: &mut params.net_port,
+                    range: 0..=65535,
+                },
+            ));
+            rows.extend(pkt_rows(lang, &mut params.pkt));
+        }
+        ChannelKind::Udp => {
+            rows.push(Row::new(
+                tr(lang, "host"),
+                Field::Text {
+                    value: &mut params.host,
+                    hint: "127.0.0.1",
+                },
+            ));
+            rows.push(Row::new(
+                tr(lang, "port"),
+                Field::Spin {
+                    value: &mut params.net_port,
+                    range: 0..=65535,
+                },
+            ));
+            rows.push(Row::new(
+                tr(lang, "local_port"),
+                Field::Spin {
+                    value: &mut params.local_port,
+                    range: 0..=65535,
+                },
+            ));
+            let multicast = params.multicast;
+            rows.push(Row::new(
+                tr(lang, "options"),
+                Field::Options {
+                    a: (tr(lang, "broadcast"), &mut params.broadcast),
+                    b: (tr(lang, "multicast"), &mut params.multicast),
+                },
+            ));
+            rows.push(
+                Row::new(
+                    tr(lang, "multicast_group"),
+                    Field::Text {
+                        value: &mut params.multicast_group,
+                        hint: "239.0.0.1",
+                    },
+                )
+                .enabled(multicast),
             );
-            changed |= before != params.pkt.idle_ms;
-        });
-    });
-    ui.end_row();
+            rows.push(
+                Row::new(
+                    tr(lang, "multicast_iface"),
+                    Field::Text {
+                        value: &mut params.multicast_iface,
+                        hint: "0.0.0.0",
+                    },
+                )
+                .enabled(multicast),
+            );
+        }
+        ChannelKind::Mqtt => {
+            rows.push(Row::new(
+                tr(lang, "broker_addr"),
+                Field::Text {
+                    value: &mut params.host,
+                    hint: "test.mosquitto.org",
+                },
+            ));
+            rows.push(Row::new(
+                tr(lang, "port"),
+                Field::Spin {
+                    value: &mut params.net_port,
+                    range: 0..=65535,
+                },
+            ));
+            rows.push(Row::new(
+                tr(lang, "client_id"),
+                Field::Text {
+                    value: &mut params.client_id,
+                    hint: "serial_net_tool",
+                },
+            ));
+            rows.push(Row::new(
+                tr(lang, "keepalive"),
+                Field::Spin {
+                    value: &mut params.keepalive,
+                    range: 5..=3600,
+                },
+            ));
+            rows.push(Row::new(
+                tr(lang, "username"),
+                Field::Text {
+                    value: &mut params.username,
+                    hint: "",
+                },
+            ));
+            rows.push(Row::new(
+                tr(lang, "password"),
+                Field::Password {
+                    value: &mut params.password,
+                },
+            ));
+            rows.push(Row::new(
+                tr(lang, "options"),
+                Field::Check {
+                    label: tr(lang, "use_tls"),
+                    value: &mut params.use_tls,
+                },
+            ));
+        }
+    }
 
-    field(ui, tr(lang, "pkt_delimiter"), |ui| {
-        ui.add_enabled_ui(params.pkt.mode == "delimiter", |ui| {
-            let before = params.pkt.delimiter.clone();
-            text_field(ui, &mut params.pkt.delimiter, "0D 0A");
-            changed |= before != params.pkt.delimiter;
-        });
-    });
-    field(ui, tr(lang, "pkt_keep_delimiter"), |ui| {
-        ui.add_enabled_ui(params.pkt.mode == "delimiter", |ui| {
-            changed |= ui.checkbox(&mut params.pkt.keep_delimiter, "").changed();
-        });
-    });
-    ui.end_row();
-
-    field(ui, tr(lang, "pkt_len_bytes"), |ui| {
-        ui.add_enabled_ui(params.pkt.mode == "length_prefix", |ui| {
-            let mut s = params.pkt.len_bytes.to_string();
-            combo(ui, "cfg_pkt_len_bytes", &mut s, &["1", "2", "4", "8"]);
-            if let Ok(v) = s.parse::<u8>()
-                && v != params.pkt.len_bytes
-            {
-                params.pkt.len_bytes = v;
-                changed = true;
+    let mut changed = false;
+    egui::Grid::new(("session_cfg_grid", salt))
+        .num_columns(columns)
+        .spacing([16.0, 7.0])
+        .show(ui, |ui| {
+            for (index, row) in rows.iter_mut().enumerate() {
+                ui.add_enabled_ui(enabled && row.enabled, |ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(field_width);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(row.label)
+                                    .size(11.0)
+                                    .color(ui.visuals().weak_text_color()),
+                            )
+                            .truncate(),
+                        );
+                        ui.add_space(2.0);
+                        changed |=
+                            render_field(ui, field_width, &mut row.field, salt, index, ports);
+                    });
+                });
+                if (index + 1) % columns == 0 {
+                    ui.end_row();
+                }
             }
         });
-    });
-    field(ui, tr(lang, "pkt_len_endian"), |ui| {
-        ui.add_enabled_ui(params.pkt.mode == "length_prefix", |ui| {
-            let before = params.pkt.len_endian.clone();
-            combo(
-                ui,
-                "cfg_pkt_len_endian",
-                &mut params.pkt.len_endian,
-                &["big", "little"],
-            );
-            changed |= before != params.pkt.len_endian;
-        });
-    });
-    ui.end_row();
 
-    field(ui, tr(lang, "pkt_len_includes_header"), |ui| {
-        ui.add_enabled_ui(params.pkt.mode == "length_prefix", |ui| {
-            changed |= ui.checkbox(&mut params.pkt.includes_header, "").changed();
-        });
-    });
-    ui.end_row();
-
-    if params.pkt.mode != "none" {
+    // 粘包模式说明
+    if matches!(kind, ChannelKind::TcpClient | ChannelKind::TcpServer) && params.pkt.mode != "none"
+    {
         dim_label(
             ui,
             match params.pkt.mode.as_str() {
@@ -349,8 +311,198 @@ fn pkt_fields(ui: &mut Ui, lang: Lang, params: &mut Params) -> bool {
                 _ => "",
             },
         );
-        ui.end_row();
     }
-    let _ = RichText::new("");
+
+    changed
+}
+
+/// 粘包重组相关字段。
+fn pkt_rows(lang: Lang, pkt: &mut super::params::PktParams) -> Vec<Row<'_>> {
+    let mode_timeout = pkt.mode == "timeout";
+    let mode_delim = pkt.mode == "delimiter";
+    let mode_len = pkt.mode == "length_prefix";
+
+    vec![
+        Row {
+            label: tr(lang, "pkt_mode"),
+            field: Field::Combo {
+                value: &mut pkt.mode,
+                options: PKT_MODES,
+            },
+            enabled: true,
+        },
+        Row {
+            label: tr(lang, "pkt_idle_ms"),
+            field: Field::SpinU64 {
+                value: &mut pkt.idle_ms,
+                range: 1..=10000,
+            },
+            enabled: mode_timeout,
+        },
+        Row {
+            label: tr(lang, "pkt_delimiter"),
+            field: Field::Text {
+                value: &mut pkt.delimiter,
+                hint: "0D 0A",
+            },
+            enabled: mode_delim,
+        },
+        Row {
+            label: tr(lang, "pkt_keep_delimiter"),
+            field: Field::Check {
+                label: "",
+                value: &mut pkt.keep_delimiter,
+            },
+            enabled: mode_delim,
+        },
+        Row {
+            label: tr(lang, "pkt_len_bytes"),
+            field: Field::ComboU8 {
+                value: &mut pkt.len_bytes,
+                options: &[(1, "1"), (2, "2"), (4, "4"), (8, "8")],
+            },
+            enabled: mode_len,
+        },
+        Row {
+            label: tr(lang, "pkt_len_endian"),
+            field: Field::Combo {
+                value: &mut pkt.len_endian,
+                options: ENDIANS,
+            },
+            enabled: mode_len,
+        },
+        Row {
+            label: tr(lang, "pkt_len_includes_header"),
+            field: Field::Check {
+                label: "",
+                value: &mut pkt.includes_header,
+            },
+            enabled: mode_len,
+        },
+    ]
+}
+
+fn render_field(
+    ui: &mut Ui,
+    width: f32,
+    field: &mut Field,
+    salt: &str,
+    index: usize,
+    ports: &[String],
+) -> bool {
+    let mut changed = false;
+    match field {
+        Field::Text { value, hint } => {
+            changed |= ui
+                .add_sized(
+                    [width, 22.0],
+                    egui::TextEdit::singleline(*value).hint_text(*hint),
+                )
+                .changed();
+        }
+        Field::Password { value } => {
+            changed |= ui
+                .add_sized(
+                    [width, 22.0],
+                    egui::TextEdit::singleline(*value).password(true),
+                )
+                .changed();
+        }
+        Field::Port { value } => {
+            ui.horizontal(|ui| {
+                let edit_w = (width - 50.0).max(70.0);
+                changed |= ui
+                    .add_sized(
+                        [edit_w, 22.0],
+                        egui::TextEdit::singleline(*value).hint_text("COM1"),
+                    )
+                    .changed();
+                egui::ComboBox::from_id_salt((salt, index, "port"))
+                    .width(44.0)
+                    .selected_text("")
+                    .show_ui(ui, |ui| {
+                        if ports.is_empty() {
+                            ui.label("—");
+                        }
+                        for port in ports {
+                            changed |= ui.selectable_value(*value, port.clone(), port).changed();
+                        }
+                    });
+            });
+        }
+        Field::Baud { value } => {
+            ui.horizontal(|ui| {
+                let edit_w = (width - 50.0).max(70.0);
+                changed |= ui
+                    .add_sized(
+                        [edit_w, 22.0],
+                        egui::TextEdit::singleline(*value).hint_text("115200"),
+                    )
+                    .changed();
+                egui::ComboBox::from_id_salt((salt, index, "baud"))
+                    .width(44.0)
+                    .selected_text("")
+                    .show_ui(ui, |ui| {
+                        for rate in BAUD_RATES {
+                            changed |= ui
+                                .selectable_value(*value, (*rate).to_owned(), *rate)
+                                .changed();
+                        }
+                    });
+            });
+        }
+        Field::Combo { value, options } => {
+            egui::ComboBox::from_id_salt((salt, index, "combo"))
+                .width(width)
+                .selected_text((*value).clone())
+                .show_ui(ui, |ui| {
+                    for option in *options {
+                        changed |= ui
+                            .selectable_value(*value, (*option).to_owned(), *option)
+                            .changed();
+                    }
+                });
+        }
+        Field::ComboU8 { value, options } => {
+            let current = options
+                .iter()
+                .find(|(v, _)| *v == **value)
+                .map(|(_, label)| *label)
+                .unwrap_or("?");
+            egui::ComboBox::from_id_salt((salt, index, "combo_u8"))
+                .width(width)
+                .selected_text(current)
+                .show_ui(ui, |ui| {
+                    for (v, label) in *options {
+                        changed |= ui.selectable_value(*value, *v, *label).changed();
+                    }
+                });
+        }
+        Field::Spin { value, range } => {
+            changed |= ui
+                .add_sized(
+                    [width, 22.0],
+                    egui::DragValue::new(*value).range(range.clone()).speed(1),
+                )
+                .changed();
+        }
+        Field::SpinU64 { value, range } => {
+            changed |= ui
+                .add_sized(
+                    [width, 22.0],
+                    egui::DragValue::new(*value).range(range.clone()).speed(1),
+                )
+                .changed();
+        }
+        Field::Options { a, b } => {
+            ui.horizontal_wrapped(|ui| {
+                changed |= ui.checkbox(a.1, a.0).changed();
+                changed |= ui.checkbox(b.1, b.0).changed();
+            });
+        }
+        Field::Check { label, value } => {
+            changed |= ui.checkbox(value, *label).changed();
+        }
+    }
     changed
 }

@@ -54,9 +54,9 @@ impl ToolPage {
             ToolPage::AutoReply => tr(lang, "auto_reply").to_owned(),
             ToolPage::Records => tr(lang, "packet_records").to_owned(),
             ToolPage::ModbusBuild => tr(lang, "modbus_frame").to_owned(),
-            ToolPage::ModbusDecode => "Modbus 解析".to_owned(),
-            ToolPage::Reverse => "字节反转".to_owned(),
-            ToolPage::Codec => "编解码工具".to_owned(),
+            ToolPage::ModbusDecode => tr(lang, "modbus_decode").to_owned(),
+            ToolPage::Reverse => tr(lang, "reverse_tool").to_owned(),
+            ToolPage::Codec => tr(lang, "codec_tool").to_owned(),
         }
     }
 
@@ -1184,29 +1184,29 @@ fn modbus_build_page(
             });
     });
 
-    let functions: [(u8, &str); 8] = [
-        (0x01, "0x01 读线圈"),
-        (0x02, "0x02 读离散输入"),
-        (0x03, "0x03 读保持寄存器"),
-        (0x04, "0x04 读输入寄存器"),
-        (0x05, "0x05 写单线圈"),
-        (0x06, "0x06 写单寄存器"),
-        (0x0F, "0x0F 写多线圈"),
-        (0x10, "0x10 写多寄存器"),
+    let functions: [(u8, String); 8] = [
+        (0x01, format!("0x01 {}", tr(lang, "mb_read_coils"))),
+        (0x02, format!("0x02 {}", tr(lang, "mb_read_discrete"))),
+        (0x03, format!("0x03 {}", tr(lang, "mb_read_holding"))),
+        (0x04, format!("0x04 {}", tr(lang, "mb_read_input"))),
+        (0x05, format!("0x05 {}", tr(lang, "mb_write_single_coil"))),
+        (0x06, format!("0x06 {}", tr(lang, "mb_write_holding"))),
+        (0x0F, format!("0x0F {}", tr(lang, "mb_write_coils"))),
+        (0x10, format!("0x10 {}", tr(lang, "mb_write_multi_holding"))),
     ];
     ui.horizontal(|ui| {
         ui.label(tr(lang, "function"));
         let current = functions
             .iter()
             .find(|f| f.0 == state.fc)
-            .map(|f| f.1)
-            .unwrap_or("0x03");
+            .map(|f| f.1.clone())
+            .unwrap_or_else(|| "0x03".to_owned());
         egui::ComboBox::from_id_salt("mb_fc")
             .width(ui.available_width())
             .selected_text(current)
             .show_ui(ui, |ui| {
-                for (code, label) in functions {
-                    ui.selectable_value(&mut state.fc, code, label);
+                for (code, label) in &functions {
+                    ui.selectable_value(&mut state.fc, *code, label);
                 }
             });
     });
@@ -1232,7 +1232,10 @@ fn modbus_build_page(
         });
     }
     if state.fc == 0x05 {
-        ui.checkbox(&mut state.coil_on, "线圈 ON");
+        ui.checkbox(
+            &mut state.coil_on,
+            format!("{} ON", tr(lang, "mb_write_coils")),
+        );
     }
     if matches!(state.fc, 0x0F | 0x10) {
         ui.label(tr(lang, "mb_write_values"));

@@ -2,6 +2,7 @@
 
 mod config_form;
 mod dialogs;
+mod layout;
 mod mqtt_panel;
 mod params;
 mod send_recv;
@@ -21,6 +22,7 @@ use crate::model::{ChannelKind, ChannelStatus, Session};
 use crate::theme::{self, Palette, ThemeMode};
 
 use dialogs::{ConfirmAction, Outcome};
+use layout::Metrics;
 use state::{DataMode, SessionState};
 use telemetry::Telemetry;
 use tools_panel::{ToolAction, ToolsState};
@@ -39,6 +41,8 @@ pub enum Action {
     FillSend(String, Option<DataMode>),
     SendNow(String, DataMode),
     Status(String),
+    SetToolsVisible(bool),
+    SetSidebarCollapsed(bool),
 }
 
 enum Dialog {
@@ -68,6 +72,10 @@ pub struct App {
     status: String,
     status_until: Option<Instant>,
     show_tools: bool,
+    /// 用户在窄窗口下手动唤出工具面板（否则窄窗口自动隐藏）
+    tools_manual: bool,
+    sidebar_collapsed: bool,
+    layout_init: bool,
 
     ports: Vec<String>,
     ports_at: Instant,
@@ -106,6 +114,9 @@ impl App {
             status: String::new(),
             status_until: None,
             show_tools: true,
+            tools_manual: false,
+            sidebar_collapsed: false,
+            layout_init: false,
             ports: crate::channel::serial::list_ports()
                 .into_iter()
                 .map(|(n, _)| n)
@@ -127,6 +138,11 @@ impl App {
 
     fn selected_index(&self) -> Option<usize> {
         self.selected.filter(|&i| i < self.sessions.len())
+    }
+
+    /// 工具面板是否实际可见：窄窗口自动让位给收发区，用户手动唤出则尊重选择。
+    fn tools_visible(&self, metrics: &Metrics) -> bool {
+        self.show_tools && (metrics.width >= 1040.0 || self.tools_manual)
     }
 
     // ================= 事件轮询 =================
@@ -232,6 +248,11 @@ impl App {
                     }
                 }
                 Action::Status(text) => self.set_status(text),
+                Action::SetToolsVisible(visible) => {
+                    self.show_tools = visible;
+                    self.tools_manual = visible;
+                }
+                Action::SetSidebarCollapsed(collapsed) => self.sidebar_collapsed = collapsed,
             }
         }
         let _ = ctx;
@@ -262,6 +283,7 @@ impl App {
     fn menu_bar(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
         let lang = self.lang;
         let palette = self.palette;
+        let metrics = Metrics::from(ctx.screen_rect().size());
         egui::TopBottomPanel::top("menu_bar")
             .exact_height(30.0)
             .frame(
@@ -367,11 +389,53 @@ impl App {
                     );
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new("Rust · egui")
-                                .size(10.5)
-                                .color(palette.text_dim),
-                        );
+                        let tools_visible = self.tools_visible(&metrics);
+                        let tools_color = if tools_visible {
+                            palette.accent
+                        } else {
+                            palette.text_dim
+                        };
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(tr(lang, "tools"))
+                                        .size(11.0)
+                                        .color(tools_color),
+                                )
+                                .frame(false),
+                            )
+                            .on_hover_text(tr(lang, "tools_panel"))
+                            .clicked()
+                        {
+                            self.show_tools = !tools_visible;
+                            self.tools_manual = !tools_visible;
+                        }
+                        let sidebar_color = if self.sidebar_collapsed {
+                            palette.text_dim
+                        } else {
+                            palette.accent
+                        };
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(tr(lang, "session_tree"))
+                                        .size(11.0)
+                                        .color(sidebar_color),
+                                )
+                                .frame(false),
+                            )
+                            .on_hover_text(tr(lang, "session_tree"))
+                            .clicked()
+                        {
+                            self.sidebar_collapsed = !self.sidebar_collapsed;
+                        }
+                        if !metrics.compact() {
+                            ui.label(
+                                RichText::new("Rust · egui")
+                                    .size(10.5)
+                                    .color(palette.text_dim),
+                            );
+                        }
                     });
                 });
             });
@@ -380,6 +444,7 @@ impl App {
     fn status_bar(&mut self, ctx: &egui::Context) {
         let lang = self.lang;
         let palette = self.palette;
+        let metrics = Metrics::from(ctx.screen_rect().size());
         egui::TopBottomPanel::bottom("status_bar")
             .exact_height(26.0)
             .frame(
@@ -413,24 +478,30 @@ impl App {
                         && !self.status.is_empty()
                     {
                         ui.separator();
-                        ui.label(RichText::new(&self.status).size(11.0).color(palette.info));
+                        let text = widgets::truncated(
+                            &self.status,
+                            if metrics.compact() { 42 } else { 90 },
+                        );
+                        ui.label(RichText::new(text).size(11.0).color(palette.info));
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(format!(
-                                "{}: {}",
-                                tr(lang, "theme"),
-                                tr(lang, self.theme_mode.code())
-                            ))
-                            .size(10.5)
-                            .color(palette.text_dim),
-                        );
-                        ui.label(
-                            RichText::new(format!("ENC {}", self.encoding.to_uppercase()))
+                        if metrics.width > 780.0 {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{}: {}",
+                                    tr(lang, "theme"),
+                                    tr(lang, self.theme_mode.code())
+                                ))
                                 .size(10.5)
                                 .color(palette.text_dim),
-                        );
+                            );
+                            ui.label(
+                                RichText::new(format!("ENC {}", self.encoding.to_uppercase()))
+                                    .size(10.5)
+                                    .color(palette.text_dim),
+                            );
+                        }
                     });
                 });
             });
@@ -439,10 +510,317 @@ impl App {
     fn sidebar(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
         let lang = self.lang;
         let palette = self.palette;
-        egui::SidePanel::left("session_sidebar")
+        let metrics = Metrics::from(ctx.screen_rect().size());
+        let collapsed = self.sidebar_collapsed;
+
+        let panel = egui::SidePanel::left("session_sidebar")
+            .resizable(!collapsed)
+            .frame(
+                egui::Frame::new()
+                    .fill(palette.panel)
+                    .inner_margin(if collapsed {
+                        egui::Margin::symmetric(6, 8)
+                    } else {
+                        egui::Margin::same(10)
+                    }),
+            );
+        let panel = if collapsed {
+            panel.exact_width(56.0)
+        } else {
+            panel
+                .default_width(metrics.sidebar_width())
+                .width_range(200.0..=320.0)
+        };
+
+        panel.show(ctx, |ui| {
+            if collapsed {
+                self.sidebar_rail(ui, lang, &palette, actions);
+            } else {
+                self.sidebar_full(ui, lang, &palette, actions);
+            }
+        });
+    }
+
+    /// 完整侧栏：标题 + 新建、会话列表、底部操作。
+    fn sidebar_full(
+        &mut self,
+        ui: &mut Ui,
+        lang: Lang,
+        palette: &Palette,
+        actions: &mut Vec<Action>,
+    ) {
+        ui.horizontal(|ui| {
+            if ui
+                .add(egui::Button::new(RichText::new("«").size(13.0)).frame(false))
+                .on_hover_text(tr(lang, "session_tree"))
+                .clicked()
+            {
+                actions.push(Action::SetSidebarCollapsed(true));
+            }
+            ui.label(RichText::new(tr(lang, "session_tree")).size(13.0).strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add(egui::Button::new("＋").min_size(egui::vec2(26.0, 22.0)))
+                    .on_hover_text(tr(lang, "add_session"))
+                    .clicked()
+                {
+                    actions.push(Action::NewSession);
+                }
+            });
+        });
+        ui.add_space(6.0);
+
+        let mut clicked: Option<usize> = None;
+        let mut double_clicked: Option<usize> = None;
+        let mut ctx_action: Option<Action> = None;
+
+        let list_height = (ui.available_height() - 74.0).max(80.0);
+        egui::ScrollArea::vertical()
+            .id_salt("session_list")
+            .auto_shrink([false, false])
+            .max_height(list_height)
+            .show(ui, |ui| {
+                for (idx, session) in self.sessions.iter().enumerate() {
+                    let selected = self.selected == Some(idx);
+                    let response = session_row(
+                        ui,
+                        palette,
+                        selected,
+                        kind_glyph(session.session.kind),
+                        &session.session.name,
+                        palette.status_color(session.status),
+                    );
+                    if response.clicked() {
+                        clicked = Some(idx);
+                    }
+                    if response.double_clicked() {
+                        double_clicked = Some(idx);
+                    }
+                    ui.add_space(2.0);
+                    response.context_menu(|ui| {
+                        let open = session.is_open();
+                        if ui
+                            .button(if open {
+                                tr(lang, "close")
+                            } else {
+                                tr(lang, "open")
+                            })
+                            .clicked()
+                        {
+                            ctx_action = Some(Action::ToggleSession(idx));
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if ui.button(tr(lang, "rename")).clicked() {
+                            ctx_action = Some(Action::RenameSession(idx));
+                            ui.close_menu();
+                        }
+                        if ui.button(tr(lang, "delete")).clicked() {
+                            ctx_action = Some(Action::DeleteSession(idx));
+                            ui.close_menu();
+                        }
+                    });
+                }
+            });
+
+        if let Some(idx) = clicked {
+            actions.push(Action::SelectSession(idx));
+        }
+        if let Some(idx) = double_clicked {
+            actions.push(Action::ToggleSession(idx));
+        }
+        if let Some(action) = ctx_action {
+            actions.push(action);
+        }
+
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            let can = self.selected_index().is_some();
+            let is_open = self
+                .selected_index()
+                .map(|i| self.sessions[i].is_open())
+                .unwrap_or(false);
+            let label = if is_open {
+                tr(lang, "close")
+            } else {
+                tr(lang, "toggle")
+            };
+            if ui
+                .add_enabled(
+                    can,
+                    egui::Button::new(label).min_size(egui::vec2(ui.available_width(), 26.0)),
+                )
+                .clicked()
+                && let Some(idx) = self.selected_index()
+            {
+                actions.push(Action::ToggleSession(idx));
+            }
+            ui.horizontal(|ui| {
+                let half = ((ui.available_width() - 6.0) / 2.0).max(60.0);
+                if ui
+                    .add_enabled(
+                        can,
+                        egui::Button::new(tr(lang, "rename")).min_size(egui::vec2(half, 24.0)),
+                    )
+                    .clicked()
+                    && let Some(idx) = self.selected_index()
+                {
+                    actions.push(Action::RenameSession(idx));
+                }
+                if ui
+                    .add_enabled(
+                        can,
+                        egui::Button::new(RichText::new(tr(lang, "delete")).color(palette.err))
+                            .min_size(egui::vec2(half, 24.0)),
+                    )
+                    .clicked()
+                    && let Some(idx) = self.selected_index()
+                {
+                    actions.push(Action::DeleteSession(idx));
+                }
+            });
+        });
+    }
+
+    /// 折叠侧栏：图标轨道，节省横向空间。
+    fn sidebar_rail(
+        &mut self,
+        ui: &mut Ui,
+        lang: Lang,
+        palette: &Palette,
+        actions: &mut Vec<Action>,
+    ) {
+        ui.vertical_centered(|ui| {
+            if ui
+                .add(egui::Button::new(RichText::new("»").size(14.0)).frame(false))
+                .on_hover_text(tr(lang, "session_tree"))
+                .clicked()
+            {
+                actions.push(Action::SetSidebarCollapsed(false));
+            }
+        });
+        ui.add_space(4.0);
+
+        let mut clicked: Option<usize> = None;
+        let mut double_clicked: Option<usize> = None;
+        egui::ScrollArea::vertical()
+            .id_salt("session_rail")
+            .auto_shrink([false, false])
+            .max_height((ui.available_height() - 116.0).max(80.0))
+            .show(ui, |ui| {
+                for (idx, session) in self.sessions.iter().enumerate() {
+                    let selected = self.selected == Some(idx);
+                    let (rect, response) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 34.0),
+                        egui::Sense::click(),
+                    );
+                    if selected {
+                        ui.painter().rect_filled(rect, 3.0, palette.sel_bg);
+                    } else if response.hovered() {
+                        ui.painter().rect_filled(rect, 3.0, palette.sel_hover);
+                    }
+                    let badge = egui::Rect::from_center_size(rect.center(), egui::vec2(20.0, 18.0));
+                    ui.painter().rect_filled(badge, 3.0, palette.panel);
+                    ui.painter().text(
+                        badge.center(),
+                        egui::Align2::CENTER_CENTER,
+                        kind_glyph(session.session.kind),
+                        egui::FontId::monospace(11.0),
+                        palette.text_dim,
+                    );
+                    ui.painter().circle_filled(
+                        rect.right_top() + egui::vec2(-7.0, 7.0),
+                        2.5,
+                        palette.status_color(session.status),
+                    );
+                    let tip = format!(
+                        "{} · {}",
+                        session.session.name,
+                        tr(lang, session.status.label_key())
+                    );
+                    let response = response.on_hover_text(tip);
+                    if response.clicked() {
+                        clicked = Some(idx);
+                    }
+                    if response.double_clicked() {
+                        double_clicked = Some(idx);
+                    }
+                    ui.add_space(2.0);
+                }
+            });
+
+        if let Some(idx) = clicked {
+            actions.push(Action::SelectSession(idx));
+        }
+        if let Some(idx) = double_clicked {
+            actions.push(Action::ToggleSession(idx));
+        }
+
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            let can = self.selected_index().is_some();
+            let is_open = self
+                .selected_index()
+                .map(|i| self.sessions[i].is_open())
+                .unwrap_or(false);
+            if ui
+                .add_enabled(
+                    can,
+                    egui::Button::new(if is_open { "■" } else { "▶" })
+                        .min_size(egui::vec2(ui.available_width(), 24.0)),
+                )
+                .on_hover_text(if is_open {
+                    tr(lang, "close")
+                } else {
+                    tr(lang, "open")
+                })
+                .clicked()
+                && let Some(idx) = self.selected_index()
+            {
+                actions.push(Action::ToggleSession(idx));
+            }
+            if ui
+                .add_enabled(
+                    can,
+                    egui::Button::new(RichText::new("×").color(palette.err))
+                        .min_size(egui::vec2(ui.available_width(), 22.0)),
+                )
+                .on_hover_text(tr(lang, "delete"))
+                .clicked()
+                && let Some(idx) = self.selected_index()
+            {
+                actions.push(Action::DeleteSession(idx));
+            }
+            if ui
+                .add_enabled(
+                    can,
+                    egui::Button::new("R").min_size(egui::vec2(ui.available_width(), 22.0)),
+                )
+                .on_hover_text(tr(lang, "rename"))
+                .clicked()
+                && let Some(idx) = self.selected_index()
+            {
+                actions.push(Action::RenameSession(idx));
+            }
+            if ui
+                .add(egui::Button::new("＋").min_size(egui::vec2(ui.available_width(), 24.0)))
+                .on_hover_text(tr(lang, "add_session"))
+                .clicked()
+            {
+                actions.push(Action::NewSession);
+            }
+        });
+    }
+
+    fn tools_sidebar(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
+        let lang = self.lang;
+        let palette = self.palette;
+        let metrics = Metrics::from(ctx.screen_rect().size());
+        if !self.tools_visible(&metrics) {
+            return;
+        }
+        egui::SidePanel::right("tools_panel")
             .resizable(true)
-            .default_width(248.0)
-            .width_range(210.0..=320.0)
+            .default_width(metrics.tools_width())
+            .width_range(238.0..=440.0)
             .frame(
                 egui::Frame::new()
                     .fill(palette.panel)
@@ -450,146 +828,19 @@ impl App {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(tr(lang, "session_tree")).size(13.0).strong());
+                    ui.label(RichText::new(tr(lang, "tools")).size(13.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .button(format!("＋ {}", tr(lang, "add_session")))
+                            .add(egui::Button::new("×").frame(false))
+                            .on_hover_text(tr(lang, "tools_panel"))
                             .clicked()
                         {
-                            actions.push(Action::NewSession);
+                            actions.push(Action::SetToolsVisible(false));
                         }
                     });
                 });
-                ui.add_space(4.0);
+                ui.add_space(2.0);
 
-                let mut clicked: Option<usize> = None;
-                let mut double_clicked: Option<usize> = None;
-                let mut ctx_action: Option<Action> = None;
-
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .max_height(ui.available_height() - 78.0)
-                    .show(ui, |ui| {
-                        for (idx, session) in self.sessions.iter().enumerate() {
-                            let selected = self.selected == Some(idx);
-                            let response = session_row(
-                                ui,
-                                &palette,
-                                selected,
-                                kind_glyph(session.session.kind),
-                                &session.session.name,
-                                palette.status_color(session.status),
-                            );
-                            if response.clicked() {
-                                clicked = Some(idx);
-                            }
-                            if response.double_clicked() {
-                                double_clicked = Some(idx);
-                            }
-                            ui.add_space(2.0);
-                            response.context_menu(|ui| {
-                                let open = session.is_open();
-                                if ui
-                                    .button(if open {
-                                        tr(lang, "close")
-                                    } else {
-                                        tr(lang, "open")
-                                    })
-                                    .clicked()
-                                {
-                                    ctx_action = Some(Action::ToggleSession(idx));
-                                    ui.close_menu();
-                                }
-                                ui.separator();
-                                if ui.button(tr(lang, "rename")).clicked() {
-                                    ctx_action = Some(Action::RenameSession(idx));
-                                    ui.close_menu();
-                                }
-                                if ui.button(tr(lang, "delete")).clicked() {
-                                    ctx_action = Some(Action::DeleteSession(idx));
-                                    ui.close_menu();
-                                }
-                            });
-                        }
-                    });
-
-                if let Some(idx) = clicked {
-                    actions.push(Action::SelectSession(idx));
-                }
-                if let Some(idx) = double_clicked {
-                    actions.push(Action::ToggleSession(idx));
-                }
-                if let Some(action) = ctx_action {
-                    actions.push(action);
-                }
-
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    ui.add_space(2.0);
-                    ui.horizontal(|ui| {
-                        let can = self.selected_index().is_some();
-                        let is_open = self
-                            .selected_index()
-                            .map(|i| self.sessions[i].is_open())
-                            .unwrap_or(false);
-                        let label = if is_open {
-                            tr(lang, "close")
-                        } else {
-                            tr(lang, "toggle")
-                        };
-                        if ui
-                            .add_enabled(
-                                can,
-                                egui::Button::new(label)
-                                    .min_size(egui::vec2(ui.available_width(), 26.0)),
-                            )
-                            .clicked()
-                            && let Some(idx) = self.selected_index()
-                        {
-                            actions.push(Action::ToggleSession(idx));
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        let can = self.selected_index().is_some();
-                        if ui
-                            .add_enabled(can, egui::Button::new(tr(lang, "rename")))
-                            .clicked()
-                            && let Some(idx) = self.selected_index()
-                        {
-                            actions.push(Action::RenameSession(idx));
-                        }
-                        if ui
-                            .add_enabled(
-                                can,
-                                egui::Button::new(
-                                    RichText::new(tr(lang, "delete")).color(palette.err),
-                                ),
-                            )
-                            .clicked()
-                            && let Some(idx) = self.selected_index()
-                        {
-                            actions.push(Action::DeleteSession(idx));
-                        }
-                    });
-                });
-            });
-    }
-
-    fn tools_sidebar(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
-        if !self.show_tools {
-            return;
-        }
-        let lang = self.lang;
-        let palette = self.palette;
-        egui::SidePanel::right("tools_panel")
-            .resizable(true)
-            .default_width(320.0)
-            .width_range(260.0..=460.0)
-            .frame(
-                egui::Frame::new()
-                    .fill(palette.panel)
-                    .inner_margin(egui::Margin::same(10)),
-            )
-            .show(ctx, |ui| {
                 let disabled: Vec<String> = self
                     .config
                     .get_array("disabled_plugins")
@@ -679,12 +930,18 @@ impl App {
             .fill(palette.panel)
             .stroke(egui::Stroke::new(1.0, palette.border_soft))
             .corner_radius(egui::CornerRadius::same(4))
-            .inner_margin(egui::Margin::symmetric(8, 5))
+            .inner_margin(egui::Margin::symmetric(10, 6))
             .show(ui, |ui| {
+                ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    let arrow = if s.collapsed { "▸" } else { "▾" };
+                    let arrow = if s.collapsed { "▶" } else { "▼" };
                     if ui
-                        .add(egui::Button::new(RichText::new(arrow).size(12.0)).frame(false))
+                        .add(
+                            egui::Button::new(
+                                RichText::new(arrow).size(11.0).color(palette.text_dim),
+                            )
+                            .frame(false),
+                        )
                         .clicked()
                     {
                         s.collapsed = !s.collapsed;
@@ -694,7 +951,13 @@ impl App {
                     } else {
                         title.clone()
                     };
-                    ui.label(RichText::new(heading).size(13.0).strong());
+                    // 按可用宽度截断标题，避免压到右侧状态徽标/按钮
+                    let max_chars = (((ui.available_width() - 200.0) / 11.0).max(12.0)) as usize;
+                    ui.label(
+                        RichText::new(widgets::truncated(&heading, max_chars))
+                            .size(13.0)
+                            .strong(),
+                    );
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let is_open = s.is_open();
@@ -722,18 +985,41 @@ impl App {
                 });
             });
 
-        // ---- 配置区（可滚动，避免挤占收发区） ----
+        // ---- 发送区先固定在底部，保证日志始终有空间 ----
+        ui.add_space(4.0);
+        egui::TopBottomPanel::bottom("send_area_panel")
+            .resizable(false)
+            .frame(egui::Frame::new())
+            .show_inside(ui, |ui| {
+                send_recv::send_panel(ui, lang, &palette, encoding, s, actions);
+            });
+
+        // ---- 配置区：高度自适应，为日志预留空间 ----
         if !s.collapsed {
-            egui::ScrollArea::vertical()
-                .id_salt(("cfg_scroll", s.session.id.clone()))
-                .max_height(300.0)
-                .auto_shrink([false, true])
+            let metrics = Metrics::from(ui.ctx().screen_rect().size());
+            let remaining = ui.available_height();
+            let reserved = metrics.log_toolbar_height() + 56.0;
+            let cfg_max = (remaining - reserved)
+                .max(remaining * 0.35)
+                .clamp(84.0, 340.0);
+            // 视口高度对齐整行，避免把一行字段从中间截断
+            const CFG_ROW_H: f32 = 50.0;
+            let visible_rows = (((cfg_max - 24.0) / CFG_ROW_H).floor()).max(1.0);
+            let cfg_view_h = visible_rows * CFG_ROW_H + 2.0;
+            let card = egui::Frame::new()
+                .fill(palette.panel_alt)
+                .stroke(egui::Stroke::new(1.0, palette.border_soft))
+                .corner_radius(egui::CornerRadius::same(4))
+                .inner_margin(egui::Margin::same(12))
                 .show(ui, |ui| {
-                    egui::Frame::new()
-                        .fill(palette.panel_alt)
-                        .stroke(egui::Stroke::new(1.0, palette.border_soft))
-                        .corner_radius(egui::CornerRadius::same(4))
-                        .inner_margin(egui::Margin::same(10))
+                    ui.set_width(ui.available_width());
+                    egui::ScrollArea::vertical()
+                        .id_salt(("cfg_scroll", s.session.id.clone()))
+                        .max_height(cfg_view_h)
+                        .scroll_bar_visibility(
+                            egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                        )
+                        .auto_shrink([false, true])
                         .show(ui, |ui| {
                             let enabled = !s.is_open();
                             let changed = config_form::show(
@@ -743,6 +1029,7 @@ impl App {
                                 &mut s.params,
                                 enabled,
                                 &ports,
+                                &s.session.id,
                             );
                             if changed {
                                 // 立即同步到会话配置，保证持久化
@@ -751,22 +1038,39 @@ impl App {
                                 s.session.cfg = cfg;
                             }
                             if s.session.kind == ChannelKind::Mqtt {
-                                ui.add_space(4.0);
+                                ui.add_space(6.0);
                                 mqtt_panel::show(ui, lang, &palette, &mut s.mqtt, None);
                             }
                         });
                 });
+
+            // 可滚动时在卡片底部加一层渐隐，提示还有内容
+            if cfg_view_h < 300.0 {
+                let rect = card.response.rect;
+                let fade_h = 16.0_f32.min(rect.height() * 0.25);
+                let steps = 6;
+                for i in 0..steps {
+                    let frac = (i + 1) as f32 / steps as f32;
+                    let y0 = rect.bottom() - fade_h + fade_h * (i as f32 / steps as f32);
+                    let strip = egui::Rect::from_min_size(
+                        egui::pos2(rect.left() + 1.0, y0),
+                        egui::vec2(rect.width() - 2.0, fade_h / steps as f32 + 0.5),
+                    );
+                    ui.painter().rect_filled(
+                        strip,
+                        0.0,
+                        egui::Color32::from_rgba_unmultiplied(
+                            palette.panel_alt.r(),
+                            palette.panel_alt.g(),
+                            palette.panel_alt.b(),
+                            (190.0 * frac) as u8,
+                        ),
+                    );
+                }
+            }
         }
 
-        // ---- 发送区固定在底部，日志填满剩余空间 ----
         ui.add_space(4.0);
-        let send_frame = egui::Frame::new();
-        egui::TopBottomPanel::bottom("send_area_panel")
-            .resizable(false)
-            .frame(send_frame)
-            .show_inside(ui, |ui| {
-                send_recv::send_panel(ui, lang, &palette, encoding, s, actions);
-            });
         send_recv::log_panel(ui, lang, &palette, s, actions);
     }
 
@@ -941,6 +1245,17 @@ impl eframe::App for App {
             }
         }
 
+        if !self.layout_init {
+            self.layout_init = true;
+            let metrics = Metrics::from(ctx.screen_rect().size());
+            if metrics.narrow() {
+                self.show_tools = false;
+            }
+            if metrics.width < 860.0 {
+                self.sidebar_collapsed = true;
+            }
+        }
+
         self.poll_sessions();
         if self
             .status_until
@@ -997,12 +1312,29 @@ fn session_row(
     } else if response.hovered() {
         ui.painter().rect_filled(rect, 2.0, palette.sel_hover);
     }
-    let clip = rect.shrink2(egui::vec2(8.0, 0.0));
+    // 类型徽标（字母），避免冷僻符号在部分字体下变成方框
+    let badge = egui::Rect::from_center_size(
+        rect.left_center() + egui::vec2(16.0, 0.0),
+        egui::vec2(18.0, 16.0),
+    );
+    ui.painter().rect_filled(badge, 3.0, palette.panel);
+    ui.painter().text(
+        badge.center(),
+        egui::Align2::CENTER_CENTER,
+        glyph,
+        egui::FontId::monospace(10.5),
+        palette.text_dim,
+    );
+
+    let clip = egui::Rect::from_min_max(
+        egui::pos2(rect.left() + 30.0, rect.top()),
+        egui::pos2(rect.right() - 20.0, rect.bottom()),
+    );
     let text_painter = ui.painter().with_clip_rect(clip);
     text_painter.text(
-        rect.left_center() + egui::vec2(8.0, 0.0),
+        rect.left_center() + egui::vec2(32.0, 0.0),
         egui::Align2::LEFT_CENTER,
-        format!("{glyph}  {name}"),
+        name,
         egui::FontId::proportional(12.5),
         palette.text,
     );
@@ -1016,11 +1348,11 @@ fn session_row(
 
 fn kind_glyph(kind: ChannelKind) -> &'static str {
     match kind {
-        ChannelKind::Serial => "⌁",
-        ChannelKind::TcpClient => "▷",
-        ChannelKind::TcpServer => "◁",
-        ChannelKind::Udp => "◇",
-        ChannelKind::Mqtt => "◈",
+        ChannelKind::Serial => "S",
+        ChannelKind::TcpClient => "C",
+        ChannelKind::TcpServer => "L",
+        ChannelKind::Udp => "U",
+        ChannelKind::Mqtt => "M",
     }
 }
 

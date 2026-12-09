@@ -70,6 +70,9 @@ fn log_toolbar(
     s: &mut SessionState,
     actions: &mut Vec<Action>,
 ) {
+    let wide = ui.available_width() > 640.0;
+    let stats = format!("RX {}  ·  TX {}", s.log.rx_bytes(), s.log.tx_bytes());
+
     ui.horizontal_wrapped(|ui| {
         dim_label(ui, tr(lang, "display"));
         if ui
@@ -99,6 +102,16 @@ fn log_toolbar(
                     ui.selectable_value(&mut s.filter, filter, tr(lang, filter.label_key()));
                 }
             });
+        if wide {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    RichText::new(&stats)
+                        .monospace()
+                        .size(11.0)
+                        .color(palette.text_dim),
+                );
+            });
+        }
     });
 
     ui.horizontal_wrapped(|ui| {
@@ -156,38 +169,58 @@ fn log_toolbar(
         if ui.button(tr(lang, "export_log")).clicked() {
             actions.push(Action::OpenExport);
         }
+        // 宽屏：把换行/上限并入第二行，整体少一行
+        if wide {
+            ui.separator();
+            ui.checkbox(&mut s.wrap, tr(lang, "log_wrap"));
+            dim_label(ui, tr(lang, "log_max_lines"));
+            let mut max_lines = s.max_lines as u64;
+            if ui
+                .add(
+                    egui::DragValue::new(&mut max_lines)
+                        .range(100..=200000)
+                        .speed(100.0),
+                )
+                .changed()
+            {
+                s.max_lines = max_lines as usize;
+                s.log.set_max_lines(s.max_lines);
+            }
+        }
     });
 
-    ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut s.wrap, tr(lang, "log_wrap"));
-        dim_label(ui, tr(lang, "log_max_lines"));
-        let mut max_lines = s.max_lines as u64;
-        if ui
-            .add(
-                egui::DragValue::new(&mut max_lines)
-                    .range(100..=200000)
-                    .speed(100.0),
-            )
-            .changed()
-        {
-            s.max_lines = max_lines as usize;
-            s.log.set_max_lines(s.max_lines);
-        }
-        let stats = format!("RX {}  ·  TX {}", s.log.rx_bytes(), s.log.tx_bytes());
-        ui.label(
-            RichText::new(stats)
-                .monospace()
-                .size(11.0)
-                .color(palette.text_dim),
-        );
-        if s.paused && s.pending_while_paused > 0 {
+    // 窄窗口才需要第三行；宽屏把统计并入第一行，减少一行高度
+    if !wide {
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut s.wrap, tr(lang, "log_wrap"));
+            dim_label(ui, tr(lang, "log_max_lines"));
+            let mut max_lines = s.max_lines as u64;
+            if ui
+                .add(
+                    egui::DragValue::new(&mut max_lines)
+                        .range(100..=200000)
+                        .speed(100.0),
+                )
+                .changed()
+            {
+                s.max_lines = max_lines as usize;
+                s.log.set_max_lines(s.max_lines);
+            }
             ui.label(
-                RichText::new(format!("+{}", s.pending_while_paused))
+                RichText::new(&stats)
+                    .monospace()
                     .size(11.0)
-                    .color(palette.warn),
+                    .color(palette.text_dim),
             );
-        }
-    });
+            if s.paused && s.pending_while_paused > 0 {
+                ui.label(
+                    RichText::new(format!("+{}", s.pending_while_paused))
+                        .size(11.0)
+                        .color(palette.warn),
+                );
+            }
+        });
+    }
 }
 
 fn search_id(session_id: &str) -> egui::Id {
@@ -356,62 +389,76 @@ fn log_view(ui: &mut Ui, lang: Lang, palette: &Palette, s: &mut SessionState) {
         .corner_radius(egui::CornerRadius::same(3))
         .inner_margin(egui::Margin::symmetric(6, 4));
 
-    frame.show(ui, |ui| {
-        if visible.is_empty() {
-            ui.centered_and_justified(|ui| {
-                ui.label(
-                    RichText::new(tr(lang, "empty_log"))
-                        .size(12.0)
-                        .color(palette.text_dim),
-                );
-            });
-            return;
-        }
+    let area = egui::vec2(ui.available_width(), ui.available_height().max(80.0));
+    ui.allocate_ui_with_layout(area, egui::Layout::top_down(egui::Align::Min), |ui| {
+        frame.show(ui, |ui| {
+            ui.set_min_size(egui::vec2(ui.available_width(), ui.available_height()));
+            if visible.is_empty() {
+                ui.centered_and_justified(|ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new(tr(lang, "empty_log"))
+                                .size(12.5)
+                                .color(palette.text_dim),
+                        );
+                        if !s.could_send() {
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(tr(lang, "empty_hint_short"))
+                                    .size(11.0)
+                                    .color(palette.text_dim.gamma_multiply(0.8)),
+                            );
+                        }
+                    });
+                });
+                return;
+            }
 
-        if s.wrap {
-            // 换行模式：渲染最后 800 行（避免 5000 行 × 多行布局开销）
-            let start = visible.len().saturating_sub(800);
-            let mut area = egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .stick_to_bottom(s.autoscroll);
-            if let Some(row) = s.scroll_to_row.take()
-                && let Some(pos) = visible.iter().position(|&i| i == row)
-            {
-                area = area.vertical_scroll_offset((pos.saturating_sub(4)) as f32 * 34.0);
-            }
-            area.show(ui, |ui| {
-                for &idx in &visible[start..] {
-                    let rec = &s.log.all()[idx];
-                    let job = row_job(ui, lang, palette, rec, s.show_timestamp, &s.search);
-                    ui.add(
-                        egui::Label::new(job)
-                            .wrap_mode(egui::TextWrapMode::Wrap)
-                            .selectable(true),
-                    );
+            if s.wrap {
+                // 换行模式：渲染最后 800 行（避免 5000 行 × 多行布局开销）
+                let start = visible.len().saturating_sub(800);
+                let mut area = egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .stick_to_bottom(s.autoscroll);
+                if let Some(row) = s.scroll_to_row.take()
+                    && let Some(pos) = visible.iter().position(|&i| i == row)
+                {
+                    area = area.vertical_scroll_offset((pos.saturating_sub(4)) as f32 * 34.0);
                 }
-            });
-        } else {
-            let mut area = egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .stick_to_bottom(s.autoscroll);
-            if let Some(row) = s.scroll_to_row.take()
-                && let Some(pos) = visible.iter().position(|&i| i == row)
-            {
-                area = area.vertical_scroll_offset((pos.saturating_sub(4)) as f32 * ROW_HEIGHT);
-            }
-            area.show_rows(ui, ROW_HEIGHT, visible.len(), |ui, range| {
-                for row in range {
-                    let idx = visible[row];
-                    let rec = &s.log.all()[idx];
-                    let job = row_job(ui, lang, palette, rec, s.show_timestamp, &s.search);
-                    ui.add(
-                        egui::Label::new(job)
-                            .wrap_mode(egui::TextWrapMode::Truncate)
-                            .selectable(true),
-                    );
+                area.show(ui, |ui| {
+                    for &idx in &visible[start..] {
+                        let rec = &s.log.all()[idx];
+                        let job = row_job(ui, lang, palette, rec, s.show_timestamp, &s.search);
+                        ui.add(
+                            egui::Label::new(job)
+                                .wrap_mode(egui::TextWrapMode::Wrap)
+                                .selectable(true),
+                        );
+                    }
+                });
+            } else {
+                let mut area = egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .stick_to_bottom(s.autoscroll);
+                if let Some(row) = s.scroll_to_row.take()
+                    && let Some(pos) = visible.iter().position(|&i| i == row)
+                {
+                    area = area.vertical_scroll_offset((pos.saturating_sub(4)) as f32 * ROW_HEIGHT);
                 }
-            });
-        }
+                area.show_rows(ui, ROW_HEIGHT, visible.len(), |ui, range| {
+                    for row in range {
+                        let idx = visible[row];
+                        let rec = &s.log.all()[idx];
+                        let job = row_job(ui, lang, palette, rec, s.show_timestamp, &s.search);
+                        ui.add(
+                            egui::Label::new(job)
+                                .wrap_mode(egui::TextWrapMode::Truncate)
+                                .selectable(true),
+                        );
+                    }
+                });
+            }
+        });
     });
 }
 
@@ -425,10 +472,19 @@ fn send_area(
     s: &mut SessionState,
     actions: &mut Vec<Action>,
 ) {
+    let screen = ui.ctx().screen_rect().size();
+    let metrics = super::layout::Metrics::from(screen);
+    let compact = ui.available_width() < 620.0 || screen.y < 700.0;
+    let margin = if compact {
+        egui::Margin::symmetric(8, 6)
+    } else {
+        egui::Margin::symmetric(10, 8)
+    };
+
     egui::Frame::new()
         .fill(palette.panel_alt)
         .corner_radius(egui::CornerRadius::same(5))
-        .inner_margin(egui::Margin::symmetric(10, 8))
+        .inner_margin(margin)
         .show(ui, |ui| {
             egui::Frame::new()
                 .fill(palette.sunken)
@@ -437,7 +493,7 @@ fn send_area(
                 .inner_margin(egui::Margin::same(6))
                 .show(ui, |ui| {
                     ui.add_sized(
-                        [ui.available_width(), 66.0],
+                        [ui.available_width(), metrics.send_text_height()],
                         egui::TextEdit::multiline(&mut s.send_text)
                             .font(egui::TextStyle::Monospace)
                             .hint_text(tr(lang, "send_placeholder")),
@@ -446,74 +502,14 @@ fn send_area(
 
             ui.add_space(4.0);
 
-            // 第一行：模式 + 定时发送 +（TCP 服务端）发送目标
+            // 参数行（窄窗口自动换行）
             ui.horizontal_wrapped(|ui| {
-                dim_label(ui, tr(lang, "mode"));
-                if ui
-                    .selectable_label(s.tx_mode == DataMode::Ascii, "ASCII")
-                    .clicked()
-                {
-                    s.tx_mode = DataMode::Ascii;
-                }
-                if ui
-                    .selectable_label(s.tx_mode == DataMode::Hex, "HEX")
-                    .clicked()
-                {
-                    s.tx_mode = DataMode::Hex;
-                }
+                mode_controls(ui, lang, s);
                 ui.separator();
-                ui.checkbox(&mut s.periodic, tr(lang, "periodic"));
-                ui.add(
-                    egui::DragValue::new(&mut s.interval_ms)
-                        .range(100..=60000)
-                        .speed(50.0)
-                        .suffix(" ms"),
-                );
-                let timer_text = if s.timer_running {
-                    tr(lang, "stop_timer")
-                } else {
-                    tr(lang, "start_timer")
-                };
-                if ui.button(timer_text).clicked() {
-                    if s.timer_running {
-                        s.stop_timer();
-                    } else {
-                        s.start_timer();
-                    }
-                }
-
-                if s.channel
-                    .as_ref()
-                    .map(|c| c.supports_peers)
-                    .unwrap_or(false)
-                {
-                    ui.separator();
-                    dim_label(ui, tr(lang, "send_target"));
-                    let mut label = s
-                        .target_peer
-                        .clone()
-                        .unwrap_or_else(|| tr(lang, "send_target_all").to_owned());
-                    egui::ComboBox::from_id_salt("peer_target")
-                        .width(130.0)
-                        .selected_text(label.clone())
-                        .show_ui(ui, |ui| {
-                            let all = tr(lang, "send_target_all");
-                            if ui.selectable_label(s.target_peer.is_none(), all).clicked() {
-                                s.target_peer = None;
-                                label = all.to_owned();
-                            }
-                            for peer in s.peers.clone() {
-                                let selected = s.target_peer.as_deref() == Some(peer.as_str());
-                                if ui.selectable_label(selected, &peer).clicked() {
-                                    s.target_peer = Some(peer.clone());
-                                    label = peer.clone();
-                                }
-                            }
-                        });
-                }
+                timer_controls(ui, lang, s);
+                peer_controls(ui, lang, s);
             });
-
-            // 第二行：字节数 + 操作按钮（右对齐）
+            // 操作行：左侧字节数，右侧按钮（窄窗口也不拆散主操作）
             ui.horizontal(|ui| {
                 let count = util::count_bytes(&s.send_text, s.tx_mode.code(), encoding);
                 dim_label(ui, &format!("{} {} B", tr(lang, "bytes"), count));
@@ -523,116 +519,14 @@ fn send_area(
                     s.last_error.clear();
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let enabled = s.could_send();
-                    if ui
-                        .add_enabled(
-                            enabled,
-                            egui::Button::new(
-                                RichText::new(tr(lang, "send")).color(palette.accent_text),
-                            )
-                            .fill(palette.primary)
-                            .min_size(egui::vec2(88.0, 26.0)),
-                        )
-                        .clicked()
-                    {
-                        match s.send_current(encoding) {
-                            Ok(()) => {}
-                            Err(e) => actions.push(Action::Status(e)),
-                        }
-                    }
-                    ui.add_enabled_ui(enabled, |ui| {
-                        if ui.button(tr(lang, "select_file")).clicked()
-                            && let Some(path) = rfd::FileDialog::new().pick_file()
-                        {
-                            match std::fs::read(&path) {
-                                Ok(data) => {
-                                    s.file.name = path
-                                        .file_name()
-                                        .map(|n| n.to_string_lossy().to_string())
-                                        .unwrap_or_default();
-                                    s.file.path = path.to_string_lossy().to_string();
-                                    s.file.data = Some(data);
-                                    s.file.offset = 0;
-                                    s.file.progress = None;
-                                }
-                                Err(e) => {
-                                    actions.push(Action::Status(format!("read file failed: {e}")))
-                                }
-                            }
-                        }
-                    });
-                    if ui
-                        .button(tr(lang, "record_current"))
-                        .on_hover_text(tr(lang, "record_current"))
-                        .clicked()
-                    {
-                        if s.send_text.trim().is_empty() {
-                            actions.push(Action::Status(tr(lang, "records_no_content").to_owned()));
-                        } else {
-                            actions.push(Action::NewRecord {
-                                text: s.send_text.clone(),
-                                mode: s.tx_mode,
-                            });
-                        }
-                    }
+                    send_button(ui, lang, palette, encoding, s, actions);
+                    file_button(ui, lang, s, actions);
+                    record_button(ui, lang, s, actions);
                 });
             });
 
-            // 文件发送行
             if s.file.data.is_some() {
-                ui.add_space(2.0);
-                hline(ui, palette);
-                ui.horizontal_wrapped(|ui| {
-                    let name = s.file.name.clone();
-                    let total = s.file.total();
-                    ui.label(
-                        RichText::new(format!("📄 {name} ({total} bytes)"))
-                            .size(11.5)
-                            .color(palette.text_dim),
-                    );
-                    dim_label(ui, tr(lang, "chunk_size"));
-                    ui.add(
-                        egui::DragValue::new(&mut s.file.chunk_size)
-                            .range(1..=65536)
-                            .speed(64.0)
-                            .suffix(" B"),
-                    );
-                    dim_label(ui, tr(lang, "chunk_interval"));
-                    ui.add(
-                        egui::DragValue::new(&mut s.file.chunk_delay_ms)
-                            .range(0..=60000)
-                            .speed(5.0)
-                            .suffix(" ms"),
-                    );
-                    let text = if s.file.sending {
-                        tr(lang, "stop_file_send")
-                    } else {
-                        tr(lang, "start_file_send")
-                    };
-                    if ui.button(text).clicked() {
-                        if s.file.sending {
-                            s.stop_file_send();
-                        } else {
-                            s.start_file_send(encoding);
-                        }
-                    }
-                    if ui.button(tr(lang, "cancel")).clicked() {
-                        s.stop_file_send();
-                        s.file.data = None;
-                        s.file.name.clear();
-                        s.file.path.clear();
-                        s.file.offset = 0;
-                        s.file.progress = None;
-                    }
-                    if let Some(progress) = s.file.progress.clone() {
-                        ui.label(
-                            RichText::new(progress)
-                                .size(11.0)
-                                .monospace()
-                                .color(palette.text_dim),
-                        );
-                    }
-                });
+                file_row(ui, lang, palette, encoding, s);
             }
         });
 
@@ -644,4 +538,197 @@ fn send_area(
     {
         actions.push(Action::Status(e));
     }
+}
+
+fn mode_controls(ui: &mut Ui, lang: Lang, s: &mut SessionState) {
+    dim_label(ui, tr(lang, "mode"));
+    if ui
+        .selectable_label(s.tx_mode == DataMode::Ascii, "ASCII")
+        .clicked()
+    {
+        s.tx_mode = DataMode::Ascii;
+    }
+    if ui
+        .selectable_label(s.tx_mode == DataMode::Hex, "HEX")
+        .clicked()
+    {
+        s.tx_mode = DataMode::Hex;
+    }
+}
+
+fn timer_controls(ui: &mut Ui, lang: Lang, s: &mut SessionState) {
+    ui.checkbox(&mut s.periodic, tr(lang, "periodic"));
+    ui.add(
+        egui::DragValue::new(&mut s.interval_ms)
+            .range(100..=60000)
+            .speed(50.0)
+            .suffix(" ms"),
+    );
+    let timer_text = if s.timer_running {
+        tr(lang, "stop_timer")
+    } else {
+        tr(lang, "start_timer")
+    };
+    if ui.button(timer_text).clicked() {
+        if s.timer_running {
+            s.stop_timer();
+        } else {
+            s.start_timer();
+        }
+    }
+}
+
+fn peer_controls(ui: &mut Ui, lang: Lang, s: &mut SessionState) {
+    if !s
+        .channel
+        .as_ref()
+        .map(|c| c.supports_peers)
+        .unwrap_or(false)
+    {
+        return;
+    }
+    ui.separator();
+    dim_label(ui, tr(lang, "send_target"));
+    let mut label = s
+        .target_peer
+        .clone()
+        .unwrap_or_else(|| tr(lang, "send_target_all").to_owned());
+    egui::ComboBox::from_id_salt("peer_target")
+        .width(130.0)
+        .selected_text(label.clone())
+        .show_ui(ui, |ui| {
+            let all = tr(lang, "send_target_all");
+            if ui.selectable_label(s.target_peer.is_none(), all).clicked() {
+                s.target_peer = None;
+                label = all.to_owned();
+            }
+            for peer in s.peers.clone() {
+                let selected = s.target_peer.as_deref() == Some(peer.as_str());
+                if ui.selectable_label(selected, &peer).clicked() {
+                    s.target_peer = Some(peer.clone());
+                    label = peer.clone();
+                }
+            }
+        });
+}
+
+fn send_button(
+    ui: &mut Ui,
+    lang: Lang,
+    palette: &Palette,
+    encoding: &str,
+    s: &mut SessionState,
+    actions: &mut Vec<Action>,
+) {
+    let enabled = s.could_send();
+    if ui
+        .add_enabled(
+            enabled,
+            egui::Button::new(RichText::new(tr(lang, "send")).color(palette.accent_text))
+                .fill(palette.primary)
+                .min_size(egui::vec2(88.0, 26.0)),
+        )
+        .clicked()
+    {
+        match s.send_current(encoding) {
+            Ok(()) => {}
+            Err(e) => actions.push(Action::Status(e)),
+        }
+    }
+}
+
+fn file_button(ui: &mut Ui, lang: Lang, s: &mut SessionState, actions: &mut Vec<Action>) {
+    let enabled = s.could_send();
+    ui.add_enabled_ui(enabled, |ui| {
+        if ui.button(tr(lang, "select_file")).clicked()
+            && let Some(path) = rfd::FileDialog::new().pick_file()
+        {
+            match std::fs::read(&path) {
+                Ok(data) => {
+                    s.file.name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    s.file.path = path.to_string_lossy().to_string();
+                    s.file.data = Some(data);
+                    s.file.offset = 0;
+                    s.file.progress = None;
+                }
+                Err(e) => actions.push(Action::Status(format!("read file failed: {e}"))),
+            }
+        }
+    });
+}
+
+fn record_button(ui: &mut Ui, lang: Lang, s: &mut SessionState, actions: &mut Vec<Action>) {
+    if ui
+        .button(tr(lang, "record_current"))
+        .on_hover_text(tr(lang, "record_current"))
+        .clicked()
+    {
+        if s.send_text.trim().is_empty() {
+            actions.push(Action::Status(tr(lang, "records_no_content").to_owned()));
+        } else {
+            actions.push(Action::NewRecord {
+                text: s.send_text.clone(),
+                mode: s.tx_mode,
+            });
+        }
+    }
+}
+
+fn file_row(ui: &mut Ui, lang: Lang, palette: &Palette, encoding: &str, s: &mut SessionState) {
+    ui.add_space(2.0);
+    hline(ui, palette);
+    ui.horizontal_wrapped(|ui| {
+        let name = s.file.name.clone();
+        let total = s.file.total();
+        ui.label(
+            RichText::new(format!("📄 {name} ({total} bytes)"))
+                .size(11.5)
+                .color(palette.text_dim),
+        );
+        dim_label(ui, tr(lang, "chunk_size"));
+        ui.add(
+            egui::DragValue::new(&mut s.file.chunk_size)
+                .range(1..=65536)
+                .speed(64.0)
+                .suffix(" B"),
+        );
+        dim_label(ui, tr(lang, "chunk_interval"));
+        ui.add(
+            egui::DragValue::new(&mut s.file.chunk_delay_ms)
+                .range(0..=60000)
+                .speed(5.0)
+                .suffix(" ms"),
+        );
+        let text = if s.file.sending {
+            tr(lang, "stop_file_send")
+        } else {
+            tr(lang, "start_file_send")
+        };
+        if ui.button(text).clicked() {
+            if s.file.sending {
+                s.stop_file_send();
+            } else {
+                s.start_file_send(encoding);
+            }
+        }
+        if ui.button(tr(lang, "cancel")).clicked() {
+            s.stop_file_send();
+            s.file.data = None;
+            s.file.name.clear();
+            s.file.path.clear();
+            s.file.offset = 0;
+            s.file.progress = None;
+        }
+        if let Some(progress) = s.file.progress.clone() {
+            ui.label(
+                RichText::new(progress)
+                    .size(11.0)
+                    .monospace()
+                    .color(palette.text_dim),
+            );
+        }
+    });
 }
