@@ -98,6 +98,15 @@ impl Palette {
         }
     }
 
+    /// 图标线条颜色：深色主题下用更亮的灰，避免黑色线条糊在暗背景里。
+    pub fn icon(&self) -> Color32 {
+        if self.dark {
+            Color32::from_rgb(0xc3, 0xc9, 0xd0)
+        } else {
+            self.text_dim
+        }
+    }
+
     /// 日志方向配色：(发送, 接收)。
     pub fn direction_colors(&self) -> (Color32, Color32) {
         if self.dark {

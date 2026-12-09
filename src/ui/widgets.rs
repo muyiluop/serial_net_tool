@@ -112,7 +112,7 @@ pub fn icon_button(
     let color = if active {
         palette.accent
     } else {
-        palette.text_dim
+        palette.icon()
     };
     icon_image(icon, color).paint_at(ui, rect.shrink(6.0));
     response.on_hover_text(tooltip)

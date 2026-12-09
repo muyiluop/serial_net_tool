@@ -185,7 +185,8 @@ UI 冒烟（Windows，可选）：`tools/capture.ps1` 启动并截图窗口，`t
 
 工具条与会话类型图标使用 [Lucide](https://lucide.dev) 的 SVG 图标（ISC 许可），
 内嵌于 `assets/icons/`，许可证见 [assets/icons/LICENSE](assets/icons/LICENSE)；
-运行时由 `egui_extras` 的 SVG 加载器渲染，并按主题着色。
+SVG 线条统一归一化为白色，运行时由 `egui_extras` 的 SVG 加载器渲染并用主题色 tint：
+深色主题使用更亮的灰（约 `#c3c9d0`），浅色主题使用正文灰，选中态使用强调色。
 
 ## 后续规划
 

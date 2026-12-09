@@ -145,7 +145,7 @@ fn log_toolbar(
         }
         if ui
             .add(
-                egui::Button::image(icons::chevron_up(palette.text_dim, 12.0))
+                egui::Button::image(icons::chevron_up(palette.icon(), 12.0))
                     .min_size(egui::vec2(22.0, 22.0)),
             )
             .on_hover_text(tr(lang, "log_search_prev"))
@@ -155,7 +155,7 @@ fn log_toolbar(
         }
         if ui
             .add(
-                egui::Button::image(icons::chevron_down(palette.text_dim, 12.0))
+                egui::Button::image(icons::chevron_down(palette.icon(), 12.0))
                     .min_size(egui::vec2(22.0, 22.0)),
             )
             .on_hover_text(tr(lang, "log_search_next"))

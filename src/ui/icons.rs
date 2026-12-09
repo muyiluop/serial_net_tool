@@ -6,8 +6,8 @@ use egui::{Color32, Image, Vec2};
 
 use crate::model::ChannelKind;
 
-pub const TOOLBAR: f32 = 14.0;
-pub const SESSION: f32 = 15.0;
+pub const TOOLBAR: f32 = 15.0;
+pub const SESSION: f32 = 16.0;
 
 fn img(source: egui::ImageSource<'static>, color: Color32, size: f32) -> Image<'static> {
     Image::new(source)

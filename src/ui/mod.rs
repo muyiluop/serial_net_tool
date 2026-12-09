@@ -553,7 +553,7 @@ impl App {
         ui.horizontal(|ui| {
             if ui
                 .add(egui::Button::image(icons::chevron_left(
-                    palette.text_dim,
+                    palette.icon(),
                     icons::TOOLBAR,
                 )))
                 .on_hover_text(tr(lang, "session_tree"))
@@ -565,7 +565,7 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .add(
-                        egui::Button::image(icons::plus(palette.text_dim, icons::TOOLBAR))
+                        egui::Button::image(icons::plus(palette.icon(), icons::TOOLBAR))
                             .min_size(egui::vec2(26.0, 22.0)),
                     )
                     .on_hover_text(tr(lang, "add_session"))
@@ -650,7 +650,7 @@ impl App {
         ui.horizontal(|ui| {
             if ui
                 .add(egui::Button::image(icons::chevron_right(
-                    palette.text_dim,
+                    palette.icon(),
                     icons::TOOLBAR,
                 )))
                 .on_hover_text(tr(lang, "session_tree"))
@@ -676,7 +676,7 @@ impl App {
                 if add_resp.hovered() {
                     ui.painter().rect_filled(add_rect, 3.0, palette.sel_hover);
                 }
-                icons::plus(palette.text_dim, icons::SESSION).paint_at(
+                icons::plus(palette.icon(), icons::SESSION).paint_at(
                     ui,
                     egui::Rect::from_center_size(add_rect.center(), egui::vec2(16.0, 16.0)),
                 );
@@ -697,7 +697,7 @@ impl App {
                         ui.painter().rect_filled(rect, 3.0, palette.sel_hover);
                     }
                     let badge = egui::Rect::from_center_size(rect.center(), egui::vec2(18.0, 18.0));
-                    icons::kind(session.session.kind, palette.text_dim, icons::SESSION)
+                    icons::kind(session.session.kind, palette.icon(), icons::SESSION)
                         .paint_at(ui, badge);
                     ui.painter().circle_filled(
                         rect.right_top() + egui::vec2(-7.0, 7.0),
@@ -1294,7 +1294,7 @@ fn session_row(
         rect.left_center() + egui::vec2(16.0, 0.0),
         egui::vec2(16.0, 16.0),
     );
-    icons::kind(kind, palette.text_dim, icons::SESSION).paint_at(ui, badge);
+    icons::kind(kind, palette.icon(), icons::SESSION).paint_at(ui, badge);
 
     let clip = egui::Rect::from_min_max(
         egui::pos2(rect.left() + 30.0, rect.top()),
