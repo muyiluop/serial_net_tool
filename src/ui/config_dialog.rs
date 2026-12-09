@@ -143,7 +143,11 @@ pub fn show(
             });
         });
 
-    if matches!(outcome, Outcome::None) && modal.should_close() {
+    // 仅 Esc 关闭；点击遮罩不关闭，避免误触丢失编辑
+    let _ = &modal;
+    if matches!(outcome, Outcome::None)
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
         return Outcome::Cancel;
     }
     outcome

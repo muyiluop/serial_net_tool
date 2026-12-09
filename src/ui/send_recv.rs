@@ -468,9 +468,9 @@ fn send_area(
     let metrics = super::layout::Metrics::from(screen);
     let compact = ui.available_width() < 620.0 || screen.y < 700.0;
     let margin = if compact {
-        egui::Margin::symmetric(8, 6)
+        egui::Margin::symmetric(6, 4)
     } else {
-        egui::Margin::symmetric(10, 8)
+        egui::Margin::symmetric(8, 6)
     };
 
     egui::Frame::new()
@@ -478,15 +478,17 @@ fn send_area(
         .corner_radius(egui::CornerRadius::same(5))
         .inner_margin(margin)
         .show(ui, |ui| {
+            // 单层边框：文本编辑自身不画框，避免与容器形成“双边框/双内边距”
             egui::Frame::new()
                 .fill(palette.sunken)
                 .stroke(egui::Stroke::new(1.0, palette.border))
                 .corner_radius(egui::CornerRadius::same(3))
-                .inner_margin(egui::Margin::same(6))
+                .inner_margin(egui::Margin::symmetric(8, 5))
                 .show(ui, |ui| {
                     ui.add_sized(
                         [ui.available_width(), metrics.send_text_height()],
                         egui::TextEdit::multiline(&mut s.send_text)
+                            .frame(false)
                             .font(egui::TextStyle::Monospace)
                             .hint_text(tr(lang, "send_placeholder")),
                     );
