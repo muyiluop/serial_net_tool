@@ -56,6 +56,10 @@ fn extra(lang: Lang, key: &str) -> Option<&'static str> {
         }
         (Lang::Zh, "config_save_connect") => "保存并连接",
         (Lang::En, "config_save_connect") => "Save & Connect",
+        (Lang::Zh, "collapse_sidebar") => "收起会话栏",
+        (Lang::En, "collapse_sidebar") => "Collapse session list",
+        (Lang::Zh, "expand_sidebar") => "展开会话栏",
+        (Lang::En, "expand_sidebar") => "Expand session list",
         (Lang::Zh, "err_port_required") => "请填写串口",
         (Lang::En, "err_port_required") => "Serial port is required",
         (Lang::Zh, "err_host_required") => "请填写主机地址",

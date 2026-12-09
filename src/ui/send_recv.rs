@@ -478,23 +478,11 @@ fn send_area(
         .corner_radius(egui::CornerRadius::same(5))
         .inner_margin(margin)
         .show(ui, |ui| {
-            // 单层边框：文本编辑自身不画框，避免与容器形成“双边框/双内边距”
-            egui::Frame::new()
-                .fill(palette.sunken)
-                .stroke(egui::Stroke::new(1.0, palette.border))
-                .corner_radius(egui::CornerRadius::same(3))
-                .inner_margin(egui::Margin::symmetric(8, 5))
-                .show(ui, |ui| {
-                    ui.add_sized(
-                        [ui.available_width(), metrics.send_text_height()],
-                        egui::TextEdit::multiline(&mut s.send_text)
-                            .frame(false)
-                            .font(egui::TextStyle::Monospace)
-                            .hint_text(tr(lang, "send_placeholder")),
-                    );
-                });
-
-            ui.add_space(4.0);
+            // 外层按“自下而上”布局贴住会话区底部（见 session_view），
+            // 因此这里按 底 → 顶 的顺序添加：文件分块行 → 操作条 → 输入框。
+            if s.file.data.is_some() {
+                file_row(ui, lang, palette, encoding, s);
+            }
 
             // 单行工具条：参数 + 操作，窄窗口自动换行
             ui.horizontal_wrapped(|ui| {
@@ -510,9 +498,23 @@ fn send_area(
                 send_button(ui, lang, palette, encoding, s, actions);
             });
 
-            if s.file.data.is_some() {
-                file_row(ui, lang, palette, encoding, s);
-            }
+            ui.add_space(4.0);
+
+            // 单层边框：文本编辑自身不画框，避免与容器形成“双边框/双内边距”
+            egui::Frame::new()
+                .fill(palette.sunken)
+                .stroke(egui::Stroke::new(1.0, palette.border))
+                .corner_radius(egui::CornerRadius::same(3))
+                .inner_margin(egui::Margin::symmetric(8, 5))
+                .show(ui, |ui| {
+                    ui.add_sized(
+                        [ui.available_width(), metrics.send_text_height()],
+                        egui::TextEdit::multiline(&mut s.send_text)
+                            .frame(false)
+                            .font(egui::TextStyle::Monospace)
+                            .hint_text(tr(lang, "send_placeholder")),
+                    );
+                });
         });
 
     // 快捷键

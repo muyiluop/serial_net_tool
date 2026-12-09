@@ -633,11 +633,11 @@ impl App {
     ) {
         ui.horizontal(|ui| {
             if ui
-                .add(egui::Button::image(icons::chevron_left(
+                .add(egui::Button::image(icons::panel_left_close(
                     palette.icon(),
-                    icons::TOOLBAR,
+                    icons::SESSION,
                 )))
-                .on_hover_text(tr(lang, "session_tree"))
+                .on_hover_text(tr(lang, "collapse_sidebar"))
                 .clicked()
             {
                 actions.push(Action::SetSidebarCollapsed(true));
@@ -730,11 +730,11 @@ impl App {
     ) {
         ui.horizontal(|ui| {
             if ui
-                .add(egui::Button::image(icons::chevron_right(
+                .add(egui::Button::image(icons::panel_left_open(
                     palette.icon(),
-                    icons::TOOLBAR,
+                    icons::SESSION,
                 )))
-                .on_hover_text(tr(lang, "session_tree"))
+                .on_hover_text(tr(lang, "expand_sidebar"))
                 .clicked()
             {
                 actions.push(Action::SetSidebarCollapsed(false));
@@ -1031,20 +1031,21 @@ impl App {
                 });
         }
 
-        // ---- 日志填满剩余空间，发送区固定底部 ----
+        // ---- 日志填满剩余空间，发送区按内容高度贴住底部 ----
         ui.add_space(4.0);
-        let send_metrics = Metrics::from(ui.ctx().screen_rect().size());
-        let file_extra = if s.file.data.is_some() { 34.0 } else { 0.0 };
         let avail = ui.available_rect_before_wrap();
-        let send_height = (send_metrics.send_text_height() + 96.0 + file_extra)
-            .min((avail.height() - 140.0).max(120.0));
-        let send_rect = egui::Rect::from_min_max(
-            egui::pos2(avail.min.x, avail.max.y - send_height),
-            avail.max,
+
+        let mut send_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(avail)
+                .layout(egui::Layout::bottom_up(egui::Align::Min)),
         );
+        send_recv::send_panel(&mut send_ui, lang, &palette, encoding, s, actions);
+        let send_rect = send_ui.min_rect();
+
         let log_rect = egui::Rect::from_min_max(
             avail.min,
-            egui::pos2(avail.max.x, avail.max.y - send_height - 6.0),
+            egui::pos2(avail.max.x, (send_rect.min.y - 6.0).max(avail.min.y + 80.0)),
         );
 
         let mut log_ui = ui.new_child(
@@ -1053,13 +1054,6 @@ impl App {
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
         send_recv::log_panel(&mut log_ui, lang, &palette, s, actions);
-
-        let mut send_ui = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(send_rect)
-                .layout(egui::Layout::top_down(egui::Align::Min)),
-        );
-        send_recv::send_panel(&mut send_ui, lang, &palette, encoding, s, actions);
 
         ui.advance_cursor_after_rect(avail);
     }

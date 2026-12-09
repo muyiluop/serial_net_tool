@@ -36,8 +36,11 @@ icon_fn!(close, "../../assets/icons/x.svg");
 icon_fn!(settings, "../../assets/icons/settings-2.svg");
 icon_fn!(chevron_up, "../../assets/icons/chevron-up.svg");
 icon_fn!(chevron_down, "../../assets/icons/chevron-down.svg");
-icon_fn!(chevron_left, "../../assets/icons/chevron-left.svg");
-icon_fn!(chevron_right, "../../assets/icons/chevron-right.svg");
+icon_fn!(
+    panel_left_close,
+    "../../assets/icons/panel-left-close.svg"
+);
+icon_fn!(panel_left_open, "../../assets/icons/panel-left-open.svg");
 
 /// 会话类型图标。
 pub fn kind(kind: ChannelKind, color: Color32, size: f32) -> Image<'static> {
