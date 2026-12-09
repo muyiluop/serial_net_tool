@@ -375,148 +375,83 @@ impl App {
             )
             .show(ctx, |ui| {
                 egui::menu::bar(ui, |ui| {
-                    ui.menu_button(
-                        RichText::new(tr(lang, "menu_file")).color(palette.text),
-                        |ui| {
-                            if ui.button(tr(lang, "import_config")).clicked() {
-                                if let Some(path) = rfd::FileDialog::new()
-                                    .add_filter("JSON", &["json"])
-                                    .pick_file()
-                                {
-                                    match self.config.import_file(&path) {
-                                        Ok(()) => {
-                                            self.set_status(tr(lang, "config_imported").to_owned())
-                                        }
-                                        Err(e) => self.set_status(format!("import failed: {e}")),
-                                    }
-                                }
-                                ui.close_menu();
-                            }
-                            if ui.button(tr(lang, "export_config")).clicked() {
-                                if let Some(path) = rfd::FileDialog::new()
-                                    .add_filter("JSON", &["json"])
-                                    .set_file_name("config.json")
-                                    .save_file()
-                                {
-                                    match self.config.export_file(&path) {
-                                        Ok(()) => {
-                                            self.set_status(format!("config -> {}", path.display()))
-                                        }
-                                        Err(e) => self.set_status(format!("export failed: {e}")),
-                                    }
-                                }
-                                ui.close_menu();
-                            }
-                            ui.separator();
-                            if ui.button(tr(lang, "quit")).clicked() {
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                            }
-                        },
-                    );
-
-                    ui.menu_button(
-                        RichText::new(tr(lang, "menu_tools")).color(palette.text),
-                        |ui| {
-                            if ui.button(tr(lang, "settings")).clicked() {
-                                actions.push(Action::OpenSettings);
-                                ui.close_menu();
-                            }
-                            if ui.button(tr(lang, "plugin_manager")).clicked() {
-                                actions.push(Action::OpenPlugins);
-                                ui.close_menu();
-                            }
-                            ui.separator();
-                            if ui.button("编解码工具").clicked() {
-                                self.tools.page = tools_panel::ToolPage::Codec;
-                                self.show_tools = true;
-                                ui.close_menu();
-                            }
-                        },
-                    );
-
-                    ui.menu_button(
-                        RichText::new(tr(lang, "menu_view")).color(palette.text),
-                        |ui| {
-                            ui.checkbox(&mut self.show_tools, tr(lang, "tools_panel"));
-                            ui.separator();
-                            let mut theme = self.theme_mode;
-                            for mode in [ThemeMode::Dark, ThemeMode::Light, ThemeMode::System] {
-                                if ui
-                                    .selectable_value(&mut theme, mode, tr(lang, mode.code()))
-                                    .clicked()
-                                {
-                                    self.theme_mode = mode;
-                                    self.config.set(
-                                        "theme",
-                                        serde_json::Value::String(mode.code().into()),
-                                    );
-                                    self.refresh_theme(ui.ctx());
-                                }
-                            }
-                            ui.separator();
-                            let mut lang_choice = self.lang;
-                            for l in [Lang::Zh, Lang::En] {
-                                if ui
-                                    .selectable_value(&mut lang_choice, l, l.label())
-                                    .clicked()
-                                {
-                                    self.lang = l;
-                                    self.config.set(
-                                        "language",
-                                        serde_json::Value::String(l.code().into()),
-                                    );
-                                }
-                            }
-                        },
-                    );
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let tools_visible = self.tools_visible(&metrics);
-                        let tools_color = if tools_visible {
-                            palette.accent
-                        } else {
-                            palette.text_dim
-                        };
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new(tr(lang, "tools"))
-                                        .size(11.0)
-                                        .color(tools_color),
-                                )
-                                .frame(false),
-                            )
-                            .on_hover_text(tr(lang, "tools_panel"))
-                            .clicked()
-                        {
-                            self.show_tools = !tools_visible;
-                            self.tools_manual = !tools_visible;
+                    ui.menu_button(menu_title(&palette, tr(lang, "menu_file")), |ui| {
+                        if menu_item(
+                            ui,
+                            &palette,
+                            icons::plus,
+                            tr(lang, "new_session"),
+                            Some("Ctrl+N"),
+                        ) {
+                            actions.push(Action::NewSession);
+                            ui.close_menu();
                         }
-                        let sidebar_color = if self.sidebar_collapsed {
-                            palette.text_dim
-                        } else {
-                            palette.accent
-                        };
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new(tr(lang, "session_tree"))
-                                        .size(11.0)
-                                        .color(sidebar_color),
-                                )
-                                .frame(false),
-                            )
-                            .on_hover_text(tr(lang, "session_tree"))
-                            .clicked()
-                        {
-                            self.sidebar_collapsed = !self.sidebar_collapsed;
+                        ui.separator();
+                        if menu_item(
+                            ui,
+                            &palette,
+                            icons::file_input,
+                            tr(lang, "import_config"),
+                            None,
+                        ) {
+                            self.import_config_dialog();
+                            ui.close_menu();
                         }
-                        if !metrics.compact() {
-                            ui.label(
-                                RichText::new("Rust · egui")
-                                    .size(10.5)
-                                    .color(palette.text_dim),
-                            );
+                        if menu_item(
+                            ui,
+                            &palette,
+                            icons::file_output,
+                            tr(lang, "export_config"),
+                            None,
+                        ) {
+                            self.export_config_dialog();
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if menu_item(ui, &palette, icons::power, tr(lang, "quit"), None) {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                    });
+
+                    ui.menu_button(menu_title(&palette, tr(lang, "menu_view")), |ui| {
+                        let mut sidebar_open = !self.sidebar_collapsed;
+                        if ui
+                            .checkbox(&mut sidebar_open, tr(lang, "session_tree"))
+                            .changed()
+                        {
+                            self.sidebar_collapsed = !sidebar_open;
+                            ui.close_menu();
+                        }
+                        let mut tools_open = self.tools_visible(&metrics);
+                        if ui
+                            .checkbox(&mut tools_open, tr(lang, "tools_panel"))
+                            .changed()
+                        {
+                            actions.push(Action::SetToolsVisible(tools_open));
+                            ui.close_menu();
+                        }
+                    });
+
+                    ui.menu_button(menu_title(&palette, tr(lang, "menu_tools")), |ui| {
+                        if menu_item(
+                            ui,
+                            &palette,
+                            icons::settings,
+                            tr(lang, "settings"),
+                            Some("Ctrl+,"),
+                        ) {
+                            actions.push(Action::OpenSettings);
+                            ui.close_menu();
+                        }
+                        if menu_item(
+                            ui,
+                            &palette,
+                            icons::plug,
+                            tr(lang, "plugin_manager"),
+                            None,
+                        ) {
+                            actions.push(Action::OpenPlugins);
+                            ui.close_menu();
                         }
                     });
                 });
@@ -569,15 +504,36 @@ impl App {
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if metrics.width > 780.0 {
-                            ui.label(
-                                RichText::new(format!(
-                                    "{}: {}",
-                                    tr(lang, "theme"),
-                                    tr(lang, self.theme_mode.code())
-                                ))
-                                .size(10.5)
-                                .color(palette.text_dim),
+                            // 主题在菜单里去重后，状态栏提供快速切换（设置弹框里仍可精确选择）
+                            let label = format!(
+                                "{}: {}",
+                                tr(lang, "theme"),
+                                tr(lang, self.theme_mode.code())
                             );
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(label)
+                                            .size(10.5)
+                                            .color(palette.text_dim),
+                                    )
+                                    .frame(false),
+                                )
+                                .on_hover_text(tr(lang, "theme_switch_hint"))
+                                .clicked()
+                            {
+                                let next = match self.theme_mode {
+                                    ThemeMode::Dark => ThemeMode::Light,
+                                    ThemeMode::Light => ThemeMode::System,
+                                    ThemeMode::System => ThemeMode::Dark,
+                                };
+                                self.theme_mode = next;
+                                self.config.set(
+                                    "theme",
+                                    serde_json::Value::String(next.code().into()),
+                                );
+                                self.refresh_theme(ctx);
+                            }
                             ui.label(
                                 RichText::new(format!("ENC {}", self.encoding.to_uppercase()))
                                     .size(10.5)
@@ -1178,28 +1134,32 @@ impl App {
                 }
                 self.dialog = Dialog::None;
             }
-            Outcome::ImportConfig => {
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("JSON", &["json"])
-                    .pick_file()
-                {
-                    match self.config.import_file(&path) {
-                        Ok(()) => self.set_status(tr(self.lang, "config_imported_hint").to_owned()),
-                        Err(e) => self.set_status(format!("import failed: {e}")),
-                    }
-                }
+        }
+    }
+
+    /// 文件 → 导入配置（读取 JSON 配置并合并）。
+    fn import_config_dialog(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("JSON", &["json"])
+            .pick_file()
+        {
+            match self.config.import_file(&path) {
+                Ok(()) => self.set_status(tr(self.lang, "config_imported_hint").to_owned()),
+                Err(e) => self.set_status(format!("import failed: {e}")),
             }
-            Outcome::ExportConfig => {
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("JSON", &["json"])
-                    .set_file_name("config.json")
-                    .save_file()
-                {
-                    match self.config.export_file(&path) {
-                        Ok(()) => self.set_status(format!("config -> {}", path.display())),
-                        Err(e) => self.set_status(format!("export failed: {e}")),
-                    }
-                }
+        }
+    }
+
+    /// 文件 → 导出配置。
+    fn export_config_dialog(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("JSON", &["json"])
+            .set_file_name("config.json")
+            .save_file()
+        {
+            match self.config.export_file(&path) {
+                Ok(()) => self.set_status(format!("config -> {}", path.display())),
+                Err(e) => self.set_status(format!("export failed: {e}")),
             }
         }
     }
@@ -1271,6 +1231,21 @@ impl eframe::App for App {
         }
 
         let mut actions: Vec<Action> = Vec::new();
+        // 全局快捷键（无弹框时生效）：Ctrl+N 新建会话，Ctrl+, 打开设置
+        if matches!(self.dialog, Dialog::None) {
+            let (new_session, open_settings) = ctx.input(|i| {
+                (
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::N),
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::Comma),
+                )
+            });
+            if new_session {
+                actions.push(Action::NewSession);
+            }
+            if open_settings {
+                actions.push(Action::OpenSettings);
+            }
+        }
         self.menu_bar(ctx, &mut actions);
         self.status_bar(ctx);
         self.sidebar(ctx, &mut actions);
@@ -1290,6 +1265,31 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
     }
+}
+
+/// 菜单标题（与正文同色，避免默认弱化色偏灰）。
+fn menu_title(palette: &Palette, text: &str) -> RichText {
+    RichText::new(text).color(palette.text)
+}
+
+/// 菜单行：左侧图标 + 文案 + 右对齐快捷键，等宽以便快捷键列对齐。
+fn menu_item(
+    ui: &mut Ui,
+    palette: &Palette,
+    icon: fn(egui::Color32, f32) -> egui::Image<'static>,
+    text: &str,
+    shortcut: Option<&str>,
+) -> bool {
+    let mut button = egui::Button::image_and_text(icon(palette.icon(), icons::MENU), text)
+        .min_size(egui::vec2(184.0, 22.0));
+    if let Some(shortcut) = shortcut {
+        button = button.shortcut_text(
+            RichText::new(shortcut)
+                .size(11.0)
+                .color(palette.text_dim),
+        );
+    }
+    ui.add(button).clicked()
 }
 
 /// 自绘会话列表行：类型图标 + 名称 + 行尾状态圆点（对应 Python delegate）。

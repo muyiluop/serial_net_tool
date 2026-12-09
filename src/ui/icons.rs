@@ -7,6 +7,7 @@ use egui::{Color32, Image, Vec2};
 use crate::model::ChannelKind;
 
 pub const TOOLBAR: f32 = 15.0;
+pub const MENU: f32 = 14.0;
 pub const SESSION: f32 = 16.0;
 
 fn img(source: egui::ImageSource<'static>, color: Color32, size: f32) -> Image<'static> {
@@ -41,6 +42,10 @@ icon_fn!(
     "../../assets/icons/panel-left-close.svg"
 );
 icon_fn!(panel_left_open, "../../assets/icons/panel-left-open.svg");
+icon_fn!(file_input, "../../assets/icons/file-input.svg");
+icon_fn!(file_output, "../../assets/icons/file-output.svg");
+icon_fn!(power, "../../assets/icons/power.svg");
+icon_fn!(plug, "../../assets/icons/plug.svg");
 
 /// 会话类型图标。
 pub fn kind(kind: ChannelKind, color: Color32, size: f32) -> Image<'static> {

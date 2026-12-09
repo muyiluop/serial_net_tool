@@ -141,8 +141,6 @@ pub enum Outcome {
     ApplyPlugins(Vec<String>),
     Export(ExportState),
     Confirm(ConfirmAction),
-    ImportConfig,
-    ExportConfig,
 }
 
 pub fn new_session_window(
@@ -369,12 +367,6 @@ pub fn settings_window(
             ui.add_space(6.0);
             super::widgets::hline(ui, palette);
             ui.horizontal(|ui| {
-                if ui.button(tr(lang, "import_config")).clicked() {
-                    outcome = Outcome::ImportConfig;
-                }
-                if ui.button(tr(lang, "export_config")).clicked() {
-                    outcome = Outcome::ExportConfig;
-                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .add(
