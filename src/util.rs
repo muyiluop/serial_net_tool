@@ -104,6 +104,45 @@ pub fn hex_upper(data: &[u8]) -> String {
         .join(" ")
 }
 
+/// 增量解码：数据块可能在多字节字符中间被截断。
+///
+/// 返回 (本块可解码文本, 需要留到下一块的尾部字节)。
+pub fn decode_incremental(data: &[u8], encoding: &str) -> (String, Vec<u8>) {
+    match encoding.to_ascii_lowercase().as_str() {
+        "utf-8" | "utf8" => match std::str::from_utf8(data) {
+            Ok(text) => (text.to_owned(), Vec::new()),
+            Err(err) => {
+                let valid = err.valid_up_to();
+                let mut text = String::from_utf8_lossy(&data[..valid]).into_owned();
+                if err.error_len().is_none() {
+                    // 尾部是不完整的多字节序列：留到下一块
+                    (text, data[valid..].to_vec())
+                } else {
+                    // 真正的非法字节：用替换符展示，继续解码后续内容
+                    text.push_str(&String::from_utf8_lossy(&data[valid..]));
+                    (text, Vec::new())
+                }
+            }
+        },
+        "gbk" | "gb2312" | "gb18030" => {
+            // GBK 双字节：扫描到最后一个完整字符的边界
+            let mut i = 0;
+            while i < data.len() {
+                if data[i] < 0x80 {
+                    i += 1;
+                } else if i + 1 < data.len() {
+                    i += 2;
+                } else {
+                    break;
+                }
+            }
+            let (cow, _, _) = encoding_rs::GBK.decode(&data[..i]);
+            (cow.into_owned(), data[i..].to_vec())
+        }
+        _ => (bytes_to_text(data, "ascii", encoding), Vec::new()),
+    }
+}
+
 /// 统计文本对应的字节数；非法输入返回 0（用于发送区字节计数）。
 pub fn count_bytes(text: &str, mode: &str, encoding: &str) -> usize {
     text_to_bytes(text, mode, encoding)
@@ -170,6 +209,33 @@ mod tests {
         assert_eq!(parse_int("0o17").unwrap(), 15);
         assert_eq!(parse_int("-0x10").unwrap(), -16);
         assert!(parse_int("nope").is_err());
+    }
+
+    #[test]
+    fn incremental_utf8_keeps_split_characters() {
+        let bytes = "A你好B".as_bytes();
+        // 在“你”中间切开
+        let (first, rest) = decode_incremental(&bytes[..2], "utf-8");
+        assert_eq!(first, "A");
+        assert_eq!(rest.len(), 1);
+        let mut next = rest;
+        next.extend_from_slice(&bytes[2..]);
+        let (text, rest) = decode_incremental(&next, "utf-8");
+        assert_eq!(text, "你好B");
+        assert!(rest.is_empty());
+    }
+
+    #[test]
+    fn incremental_gbk_keeps_trailing_lead_byte() {
+        let gbk = encoding_rs::GBK.encode("你好").0;
+        let (text, rest) = decode_incremental(&gbk[..3], "gbk");
+        assert_eq!(text, "你");
+        assert_eq!(rest.len(), 1);
+        let mut next = rest;
+        next.extend_from_slice(&gbk[3..]);
+        let (text, rest) = decode_incremental(&next, "gbk");
+        assert_eq!(text, "好");
+        assert!(rest.is_empty());
     }
 
     #[test]

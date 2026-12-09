@@ -135,6 +135,13 @@ pub struct SessionState {
     pub channel: Option<Channel>,
     pub log: LogStore,
 
+    // 接收合并缓冲：流式传输（串口/TCP）可能把一行/一帧拆成多次 read
+    pub rx_pending: Vec<u8>,
+    pub rx_pending_at: Option<Instant>,
+    pub rx_pending_peer: Option<String>,
+    /// 跨块未解码完的多字节字符尾部
+    pub rx_decode_rest: Vec<u8>,
+
     // 收发面板 UI
     pub display_mode: DataMode,
     pub tx_mode: DataMode,
@@ -180,6 +187,10 @@ impl SessionState {
             status: ChannelStatus::Disconnected,
             channel: None,
             log: LogStore::new(config.get_u64("log_max_lines", 5000) as usize),
+            rx_pending: Vec::new(),
+            rx_pending_at: None,
+            rx_pending_peer: None,
+            rx_decode_rest: Vec::new(),
             display_mode: DataMode::Ascii,
             tx_mode: DataMode::Ascii,
             show_timestamp: config.get_bool("rx_timestamp", false),
@@ -249,6 +260,10 @@ impl SessionState {
         self.stop_file_send();
         self.peers.clear();
         self.target_peer = None;
+        self.rx_pending.clear();
+        self.rx_pending_at = None;
+        self.rx_pending_peer = None;
+        self.rx_decode_rest.clear();
         if self.session.kind == ChannelKind::Mqtt {
             // 关闭通道会清空运行期订阅，这里从会话配置恢复，便于下次打开
             self.mqtt = MqttUi::from_cfg(&self.session.cfg);
@@ -277,23 +292,17 @@ impl SessionState {
                 }
                 ChannelEvent::Data { data, peer, topic } => {
                     received_any = true;
-                    let text = util::bytes_to_text(&data, self.display_mode.code(), encoding);
-                    let mut rec = LogRecord::new(Direction::Rx, text, data.clone());
-                    if let Some(peer) = peer.clone() {
-                        rec.peer = peer;
-                    }
-                    if let Some(topic) = topic.clone() {
-                        rec.topic = topic;
-                    }
-                    self.append_record(rec);
-                    for (reply, delay_ms) in autoreply.match_data(&data) {
-                        let send_at = Instant::now() + Duration::from_millis(delay_ms);
-                        let target = peer.clone();
-                        if delay_ms == 0 {
-                            self.send_bytes(&reply, target, encoding);
-                        } else {
-                            self.delayed_replies.push((send_at, reply, target));
+                    if topic.is_none() && self.coalesce_stream() {
+                        if self.rx_pending.is_empty() {
+                            self.rx_pending_peer = peer;
                         }
+                        self.rx_pending.extend_from_slice(&data);
+                        self.rx_pending_at = Some(Instant::now());
+                        if self.rx_pending.len() >= 16 * 1024 {
+                            self.flush_rx(autoreply, encoding, true);
+                        }
+                    } else {
+                        self.handle_rx(&data, peer, topic, autoreply, encoding);
                     }
                 }
                 ChannelEvent::Error(message) => {
@@ -331,7 +340,84 @@ impl SessionState {
             }
         }
         let _ = lang;
+        self.flush_rx(autoreply, encoding, false);
         received_any
+    }
+
+    /// 串口 / TCP（未启用粘包重组时）按流处理，需要合并相邻 read 的碎片。
+    fn coalesce_stream(&self) -> bool {
+        match self.session.kind {
+            ChannelKind::Serial => true,
+            ChannelKind::TcpClient | ChannelKind::TcpServer => self.params.pkt.mode == "none",
+            _ => false,
+        }
+    }
+
+    /// 处理一块收到的数据：解码、写日志、触发自动回复。
+    fn handle_rx(
+        &mut self,
+        data: &[u8],
+        peer: Option<String>,
+        topic: Option<String>,
+        autoreply: &mut AutoReplyEngine,
+        encoding: &str,
+    ) {
+        if data.is_empty() {
+            return;
+        }
+        let text = if topic.is_some() || !self.coalesce_stream() {
+            util::bytes_to_text(data, self.display_mode.code(), encoding)
+        } else if self.display_mode == DataMode::Hex {
+            util::bytes_to_text(data, "hex", encoding)
+        } else {
+            // 跨块保留不完整的多字节字符，避免中文被拆成方块
+            let mut buf = std::mem::take(&mut self.rx_decode_rest);
+            buf.extend_from_slice(data);
+            let (text, rest) = util::decode_incremental(&buf, encoding);
+            self.rx_decode_rest = rest;
+            text
+        };
+
+        if !text.is_empty() {
+            let mut rec = LogRecord::new(Direction::Rx, text, data.to_vec());
+            if let Some(peer) = peer.clone() {
+                rec.peer = peer;
+            }
+            if let Some(topic) = topic.clone() {
+                rec.topic = topic;
+            }
+            self.append_record(rec);
+        }
+
+        for (reply, delay_ms) in autoreply.match_data(data) {
+            let send_at = Instant::now() + Duration::from_millis(delay_ms);
+            let target = peer.clone();
+            if delay_ms == 0 {
+                self.send_bytes(&reply, target, encoding);
+            } else {
+                self.delayed_replies.push((send_at, reply, target));
+            }
+        }
+    }
+
+    /// 空闲 35ms（或缓冲过大）后把合并的接收数据作为一行写入日志。
+    fn flush_rx(&mut self, autoreply: &mut AutoReplyEngine, encoding: &str, force: bool) {
+        if self.rx_pending.is_empty() {
+            return;
+        }
+        let due = force
+            || self.rx_pending.len() >= 16 * 1024
+            || self
+                .rx_pending_at
+                .map(|t| t.elapsed() >= Duration::from_millis(35))
+                .unwrap_or(true);
+        if !due {
+            return;
+        }
+        let data = std::mem::take(&mut self.rx_pending);
+        let peer = self.rx_pending_peer.take();
+        self.rx_pending_at = None;
+        self.handle_rx(&data, peer, None, autoreply, encoding);
     }
 
     /// 写入一条日志（暂停时仅计数）。

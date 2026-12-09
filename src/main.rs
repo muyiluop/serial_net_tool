@@ -1,11 +1,36 @@
 //! 桌面应用入口。
 
+// Windows 下始终使用 GUI 子系统，避免启动时出现控制台黑窗
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 use serial_net_tool::config::Config;
 use serial_net_tool::i18n::Lang;
 use serial_net_tool::theme::{self, Palette, ThemeMode};
 use serial_net_tool::ui::App;
 
+/// 无控制台时把崩溃信息落盘，便于排查。
+fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        let text = format!("{info}");
+        let path = serial_net_tool::config::config_dir().join("crash.log");
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
+            use std::io::Write;
+            let _ = writeln!(file, "[{}] {text}", chrono::Local::now().to_rfc3339());
+        }
+        eprintln!("{text}");
+    }));
+}
+
 fn main() -> eframe::Result<()> {
+    install_panic_hook();
+
     let config = Config::load();
     let lang = Lang::from_code(&config.get_str("language", "zh"));
     let theme_mode = ThemeMode::from_code(&config.get_str("theme", "dark"));

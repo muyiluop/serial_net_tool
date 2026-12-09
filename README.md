@@ -22,7 +22,7 @@
 
 ```bash
 cargo run --release          # 启动 GUI
-cargo test                   # 37 个测试（31 单元 + 6 通道集成）
+cargo test                   # 39 个测试（33 单元 + 6 通道集成）
 cargo build --release        # 产物：target/release/serial_net_tool.exe
 ```
 
@@ -58,6 +58,7 @@ cargo build --release        # 产物：target/release/serial_net_tool.exe
 | 粘包重组（none / timeout / delimiter / length_prefix） | ✅ | ✅ |
 | ASCII / HEX 收发、定时发送、文件分块发送 | ✅ | ✅ |
 | 结构化日志（限长、方向筛选、暂停、搜索高亮、换行） | ✅ | ✅ |
+| 接收碎片合并、跨包多字节字符解码（中文不乱码/不拆行） | ❌ | ✅ |
 | 日志导出 TXT / CSV / Hex dump | ✅ | ✅（时间范围筛选未实现） |
 | CRC8/16/32 + 自定义参数 | ✅ | ✅ |
 | 校验和 SUM8/SUM16/XOR/LRC | ✅ | ✅ |
