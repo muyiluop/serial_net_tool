@@ -80,9 +80,4 @@ impl Metrics {
             68.0
         }
     }
-
-    /// 日志区大致的工具条高度（用于给日志预留空间）。
-    pub fn log_toolbar_height(&self) -> f32 {
-        if self.compact() { 64.0 } else { 80.0 }
-    }
 }

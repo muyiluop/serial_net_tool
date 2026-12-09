@@ -232,6 +232,40 @@ impl Params {
         );
     }
 
+    /// 连接前校验；返回 i18n key，便于弹框显示本地化错误。
+    pub fn validate(&self, kind: ChannelKind) -> Result<(), &'static str> {
+        match kind {
+            ChannelKind::Serial => {
+                if self.port.trim().is_empty() {
+                    return Err("err_port_required");
+                }
+                if self.baud.trim().parse::<u32>().is_err() {
+                    return Err("err_baud");
+                }
+            }
+            ChannelKind::TcpClient | ChannelKind::Udp | ChannelKind::Mqtt => {
+                if self.host.trim().is_empty() {
+                    return Err("err_host_required");
+                }
+                if self.net_port == 0 {
+                    return Err("err_port_range");
+                }
+            }
+            ChannelKind::TcpServer => {
+                if self.net_port == 0 {
+                    return Err("err_port_range");
+                }
+            }
+        }
+        if matches!(kind, ChannelKind::TcpClient | ChannelKind::TcpServer)
+            && self.pkt.mode == "delimiter"
+            && crate::util::hex_to_bytes(&self.pkt.delimiter).is_err()
+        {
+            return Err("err_delimiter");
+        }
+        Ok(())
+    }
+
     /// 折叠时显示的一行摘要（串口用 8N1 记法）。
     pub fn summary(&self, kind: ChannelKind, lang: Lang) -> String {
         let parts: Vec<String> = match kind {
@@ -300,4 +334,91 @@ pub fn effective_cfg(
         );
     }
     cfg
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::ChannelKind;
+
+    #[test]
+    fn serial_requires_port_and_valid_baud() {
+        let params = Params {
+            port: String::new(),
+            ..Default::default()
+        };
+        assert_eq!(
+            params.validate(ChannelKind::Serial).unwrap_err(),
+            "err_port_required"
+        );
+        let params = Params {
+            port: "COM1".into(),
+            baud: "abc".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            params.validate(ChannelKind::Serial).unwrap_err(),
+            "err_baud"
+        );
+        let params = Params {
+            port: "COM1".into(),
+            ..Default::default()
+        };
+        assert!(params.validate(ChannelKind::Serial).is_ok());
+    }
+
+    #[test]
+    fn network_channels_require_host_and_port() {
+        let params = Params {
+            host: String::new(),
+            ..Default::default()
+        };
+        assert_eq!(
+            params.validate(ChannelKind::TcpClient).unwrap_err(),
+            "err_host_required"
+        );
+        let params = Params {
+            host: "127.0.0.1".into(),
+            net_port: 0,
+            ..Default::default()
+        };
+        assert_eq!(
+            params.validate(ChannelKind::TcpServer).unwrap_err(),
+            "err_port_range"
+        );
+        let params = Params {
+            host: "127.0.0.1".into(),
+            net_port: 8080,
+            ..Default::default()
+        };
+        assert!(params.validate(ChannelKind::TcpServer).is_ok());
+        assert!(params.validate(ChannelKind::Udp).is_ok());
+    }
+
+    #[test]
+    fn delimiter_must_be_hex() {
+        let bad = Params {
+            host: "127.0.0.1".into(),
+            net_port: 9000,
+            pkt: PktParams {
+                mode: "delimiter".into(),
+                delimiter: "ZZ".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            bad.validate(ChannelKind::TcpClient).unwrap_err(),
+            "err_delimiter"
+        );
+        let good = Params {
+            pkt: PktParams {
+                mode: "delimiter".into(),
+                delimiter: "0D 0A".into(),
+                ..Default::default()
+            },
+            ..bad
+        };
+        assert!(good.validate(ChannelKind::TcpClient).is_ok());
+    }
 }

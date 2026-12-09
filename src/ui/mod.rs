@@ -1,5 +1,6 @@
 //! 主窗口与整体布局（对应 Python 版 main_window.py）。
 
+mod config_dialog;
 mod config_form;
 mod dialogs;
 mod icons;
@@ -44,11 +45,13 @@ pub enum Action {
     Status(String),
     SetToolsVisible(bool),
     SetSidebarCollapsed(bool),
+    OpenConfig(usize),
 }
 
 enum Dialog {
     None,
     New(dialogs::NewSessionState),
+    Config(Box<config_dialog::ConfigDialogState>),
     Rename(dialogs::RenameState),
     Settings(dialogs::SettingsState),
     Export(dialogs::ExportState),
@@ -254,17 +257,95 @@ impl App {
                     self.tools_manual = visible;
                 }
                 Action::SetSidebarCollapsed(collapsed) => self.sidebar_collapsed = collapsed,
+                Action::OpenConfig(idx) => self.open_config_dialog(idx, false, false),
             }
         }
         let _ = ctx;
     }
 
+    /// 打开连接配置弹框；`connect_after` 表示保存后立即连接。
+    fn open_config_dialog(&mut self, idx: usize, connect_after: bool, is_new: bool) {
+        let Some(session) = self.sessions.get(idx) else {
+            return;
+        };
+        self.dialog = Dialog::Config(Box::new(config_dialog::ConfigDialogState {
+            session: idx,
+            kind: session.session.kind,
+            name: session.session.name.clone(),
+            params: session.params.clone(),
+            is_new,
+            connect_after,
+            error: None,
+        }));
+    }
+
+    fn apply_config_dialog(&mut self, outcome: config_dialog::Outcome) {
+        match outcome {
+            config_dialog::Outcome::None => {}
+            config_dialog::Outcome::Cancel => {
+                if let Dialog::Config(state) = &self.dialog
+                    && state.is_new
+                    && state.session < self.sessions.len()
+                {
+                    let idx = state.session;
+                    self.sessions.remove(idx);
+                    self.selected = if self.sessions.is_empty() {
+                        None
+                    } else {
+                        Some(idx.min(self.sessions.len() - 1))
+                    };
+                }
+                self.dialog = Dialog::None;
+            }
+            config_dialog::Outcome::Save { connect } => {
+                let Some((idx, name, params)) = (match &self.dialog {
+                    Dialog::Config(state) => Some((
+                        state.session,
+                        state.name.trim().to_owned(),
+                        state.params.clone(),
+                    )),
+                    _ => None,
+                }) else {
+                    return;
+                };
+                if let Some(session) = self.sessions.get_mut(idx) {
+                    if !name.is_empty() {
+                        session.session.name = name;
+                    }
+                    session.params = params;
+                    let mut cfg = session.session.cfg.clone();
+                    session.params.apply_to(session.session.kind, &mut cfg);
+                    session.session.cfg = cfg;
+                }
+                self.dialog = Dialog::None;
+                self.save_sessions();
+                if connect {
+                    self.toggle_session(idx);
+                }
+            }
+        }
+    }
+
     fn toggle_session(&mut self, idx: usize) {
+        let is_open = self.sessions.get(idx).map(|s| s.is_open()).unwrap_or(false);
+        if is_open {
+            if let Some(session) = self.sessions.get_mut(idx) {
+                session.close();
+            }
+            return;
+        }
+        let invalid = self
+            .sessions
+            .get(idx)
+            .map(|s| s.params.validate(s.session.kind).is_err())
+            .unwrap_or(true);
+        if invalid {
+            self.open_config_dialog(idx, true, false);
+            return;
+        }
         let encoding = self.encoding.clone();
         if let Some(session) = self.sessions.get_mut(idx) {
-            if session.is_open() {
-                session.close();
-            } else {
+            {
                 session.open(&encoding);
                 let telemetry_key = match session.session.kind {
                     ChannelKind::Serial => "session_serial",
@@ -866,13 +947,12 @@ impl App {
     fn session_view(&mut self, ui: &mut Ui, idx: usize, encoding: &str, actions: &mut Vec<Action>) {
         let lang = self.lang;
         let palette = self.palette;
-        let ports = self.ports.clone();
 
         let s = &mut self.sessions[idx];
         let title = state::session_title(&s.session, lang);
         let summary = s.params.summary(s.session.kind, lang);
 
-        // ---- 配置卡片标题栏 ----
+        // ---- 头部：标题 / 摘要 / 状态 / 配置 / 打开关闭 ----
         egui::Frame::new()
             .fill(palette.panel)
             .stroke(egui::Stroke::new(1.0, palette.border_soft))
@@ -881,25 +961,12 @@ impl App {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    let arrow = if s.collapsed { "▶" } else { "▼" };
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(arrow).size(11.0).color(palette.text_dim),
-                            )
-                            .frame(false),
-                        )
-                        .clicked()
-                    {
-                        s.collapsed = !s.collapsed;
-                    }
-                    let heading = if s.collapsed && s.is_open() && !summary.is_empty() {
-                        format!("{title}   —   {summary}")
-                    } else {
+                    let heading = if summary.is_empty() {
                         title.clone()
+                    } else {
+                        format!("{title}   —   {summary}")
                     };
-                    // 按可用宽度截断标题，避免压到右侧状态徽标/按钮
-                    let max_chars = (((ui.available_width() - 200.0) / 11.0).max(12.0)) as usize;
+                    let max_chars = (((ui.available_width() - 230.0) / 11.0).max(12.0)) as usize;
                     ui.label(
                         RichText::new(widgets::truncated(&heading, max_chars))
                             .size(13.0)
@@ -922,6 +989,27 @@ impl App {
                         if ui.add(button.min_size(egui::vec2(72.0, 24.0))).clicked() {
                             actions.push(Action::ToggleSession(idx));
                         }
+
+                        let tip = if is_open {
+                            tr(lang, "config_locked")
+                        } else {
+                            tr(lang, "config_btn")
+                        };
+                        if ui
+                            .add_enabled(
+                                !is_open,
+                                egui::Button::image(icons::settings(
+                                    palette.icon(),
+                                    icons::TOOLBAR,
+                                ))
+                                .frame(false),
+                            )
+                            .on_hover_text(tip)
+                            .clicked()
+                        {
+                            actions.push(Action::OpenConfig(idx));
+                        }
+
                         widgets::status_badge(
                             ui,
                             &palette,
@@ -932,7 +1020,18 @@ impl App {
                 });
             });
 
-        // ---- 显式布局：发送区固定底部，配置区/日志共享剩余空间 ----
+        // ---- MQTT 运行期面板（发布/订阅/遗嘱，可折叠） ----
+        if s.session.kind == ChannelKind::Mqtt {
+            egui::CollapsingHeader::new(RichText::new(tr(lang, "mqtt_panel_title")).size(12.0))
+                .id_salt(("mqtt_runtime", s.session.id.clone()))
+                .default_open(false)
+                .show(ui, |ui| {
+                    let state::SessionState { mqtt, channel, .. } = s;
+                    mqtt_panel::show(ui, lang, &palette, mqtt, channel.as_ref());
+                });
+        }
+
+        // ---- 日志填满剩余空间，发送区固定底部 ----
         ui.add_space(4.0);
         let send_metrics = Metrics::from(ui.ctx().screen_rect().size());
         let file_extra = if s.file.data.is_some() { 34.0 } else { 0.0 };
@@ -943,91 +1042,11 @@ impl App {
             egui::pos2(avail.min.x, avail.max.y - send_height),
             avail.max,
         );
-        let content_rect = egui::Rect::from_min_max(
+        let log_rect = egui::Rect::from_min_max(
             avail.min,
             egui::pos2(avail.max.x, avail.max.y - send_height - 6.0),
         );
 
-        // ---- 配置区：高度自适应，为日志预留空间 ----
-        if !s.collapsed {
-            let metrics = Metrics::from(ui.ctx().screen_rect().size());
-            let remaining = content_rect.height();
-            let reserved = metrics.log_toolbar_height() + 56.0;
-            let cfg_max = (remaining - reserved)
-                .max(remaining * 0.35)
-                .clamp(84.0, 340.0);
-            // 视口高度对齐整行，避免把一行字段从中间截断
-            const CFG_ROW_H: f32 = 50.0;
-            let visible_rows = (((cfg_max - 24.0) / CFG_ROW_H).floor()).max(1.0);
-            let cfg_view_h = visible_rows * CFG_ROW_H + 2.0;
-            let card = egui::Frame::new()
-                .fill(palette.panel_alt)
-                .stroke(egui::Stroke::new(1.0, palette.border_soft))
-                .corner_radius(egui::CornerRadius::same(4))
-                .inner_margin(egui::Margin::same(12))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    egui::ScrollArea::vertical()
-                        .id_salt(("cfg_scroll", s.session.id.clone()))
-                        .max_height(cfg_view_h)
-                        .scroll_bar_visibility(
-                            egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
-                        )
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            let enabled = !s.is_open();
-                            let changed = config_form::show(
-                                ui,
-                                lang,
-                                s.session.kind,
-                                &mut s.params,
-                                enabled,
-                                &ports,
-                                &s.session.id,
-                            );
-                            if changed {
-                                // 立即同步到会话配置，保证持久化
-                                let mut cfg = s.session.cfg.clone();
-                                s.params.apply_to(s.session.kind, &mut cfg);
-                                s.session.cfg = cfg;
-                            }
-                            if s.session.kind == ChannelKind::Mqtt {
-                                ui.add_space(6.0);
-                                mqtt_panel::show(ui, lang, &palette, &mut s.mqtt, None);
-                            }
-                        });
-                });
-
-            // 可滚动时在卡片底部加一层渐隐，提示还有内容
-            if cfg_view_h < 300.0 {
-                let rect = card.response.rect;
-                let fade_h = 16.0_f32.min(rect.height() * 0.25);
-                let steps = 6;
-                for i in 0..steps {
-                    let frac = (i + 1) as f32 / steps as f32;
-                    let y0 = rect.bottom() - fade_h + fade_h * (i as f32 / steps as f32);
-                    let strip = egui::Rect::from_min_size(
-                        egui::pos2(rect.left() + 1.0, y0),
-                        egui::vec2(rect.width() - 2.0, fade_h / steps as f32 + 0.5),
-                    );
-                    ui.painter().rect_filled(
-                        strip,
-                        0.0,
-                        egui::Color32::from_rgba_unmultiplied(
-                            palette.panel_alt.r(),
-                            palette.panel_alt.g(),
-                            palette.panel_alt.b(),
-                            (190.0 * frac) as u8,
-                        ),
-                    );
-                }
-            }
-        }
-
-        // ---- 日志填满配置区剩余空间 ----
-        let log_top = ui.cursor().min.y.max(content_rect.min.y);
-        let log_rect =
-            egui::Rect::from_min_max(egui::pos2(content_rect.min.x, log_top), content_rect.max);
         let mut log_ui = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(log_rect)
@@ -1035,7 +1054,6 @@ impl App {
         );
         send_recv::log_panel(&mut log_ui, lang, &palette, s, actions);
 
-        // ---- 发送区（固定在底部，高度确定） ----
         let mut send_ui = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(send_rect)
@@ -1051,11 +1069,24 @@ impl App {
     fn dialogs(&mut self, ctx: &egui::Context) {
         let lang = self.lang;
         let palette = self.palette;
+
+        if matches!(self.dialog, Dialog::Config(_)) {
+            let ports = self.ports.clone();
+            let outcome = if let Dialog::Config(state) = &mut self.dialog {
+                config_dialog::show(ctx, lang, &palette, state.as_mut(), &ports)
+            } else {
+                config_dialog::Outcome::None
+            };
+            self.apply_config_dialog(outcome);
+            return;
+        }
+
         let outcome = {
             let state = &mut self.dialog;
             match state {
                 Dialog::None => Outcome::None,
                 Dialog::New(s) => dialogs::new_session_window(ctx, lang, &palette, s),
+                Dialog::Config(_) => Outcome::None,
                 Dialog::Rename(s) => dialogs::rename_window(ctx, lang, &palette, s),
                 Dialog::Settings(s) => dialogs::settings_window(ctx, lang, &palette, s),
                 Dialog::Export(s) => dialogs::export_window(ctx, lang, &palette, s),
@@ -1071,9 +1102,11 @@ impl App {
                 let session = Session::new(kind, name);
                 let state = SessionState::new(session, &self.config);
                 self.sessions.push(state);
-                self.selected = Some(self.sessions.len() - 1);
+                let idx = self.sessions.len() - 1;
+                self.selected = Some(idx);
                 self.dialog = Dialog::None;
-                self.save_sessions();
+                // 新会话先弹配置框，保存后才落盘；取消则丢弃
+                self.open_config_dialog(idx, false, true);
             }
             Outcome::Rename(idx, name) => {
                 if let Some(session) = self.sessions.get_mut(idx)

@@ -33,6 +33,7 @@ icon_fn!(file, "../../assets/icons/file.svg");
 icon_fn!(send, "../../assets/icons/send.svg");
 icon_fn!(plus, "../../assets/icons/plus.svg");
 icon_fn!(close, "../../assets/icons/x.svg");
+icon_fn!(settings, "../../assets/icons/settings-2.svg");
 icon_fn!(chevron_up, "../../assets/icons/chevron-up.svg");
 icon_fn!(chevron_down, "../../assets/icons/chevron-down.svg");
 icon_fn!(chevron_left, "../../assets/icons/chevron-left.svg");
