@@ -1,0 +1,11 @@
+/target
+**/*.rs.bk
+
+# 本地运行产物
+/*.png
+/*.log
+*.pdb
+
+# 编辑器
+.idea/
+.vscode/

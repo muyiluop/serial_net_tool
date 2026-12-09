@@ -1,0 +1,167 @@
+# 串口与网络调试工具 · Rust 重构版
+
+用 Rust 重写的串口/网络调试工具，功能对标原 Python + PySide6 版本（`D:\projects\workbuddy\serial_net_tool`）：
+多会话串口 / TCP / UDP / MQTT 收发、结构化通信日志、CRC 与校验和工具、自动回复、
+报文记录、Modbus 报文构造与解析，以及中英文界面和深/浅色主题。
+
+- GUI：`egui` / `eframe`（纯 Rust，单可执行文件，无 WebView、无 Python 运行时）
+- 串口：`serialport`
+- 网络：标准库 `std::net`（TCP 客户端/服务端、UDP 单播/广播/组播）
+- MQTT：`rumqttc`（含 TLS / 遗嘱 / 自动重连）
+- 配置：`serde_json`，**直接复用原版 `~/.serial_net_tool/config.json`**
+
+![深色主题](docs/screenshot-dark.png)
+
+![浅色主题](docs/screenshot-light.png)
+
+## 快速开始
+
+```bash
+cargo run --release          # 启动 GUI
+cargo test                   # 37 个测试（31 单元 + 6 通道集成）
+cargo build --release        # 产物：target/release/serial_net_tool.exe
+```
+
+要求 Rust 1.85+（`edition = "2024"`，当前使用 1.92 验证）。
+仓库内 `.cargo/config.toml` 配置了清华 TUNA 稀疏索引镜像；如使用官方 crates.io，删除该文件即可。
+
+**中文字体**：egui 内置字体不含 CJK，启动时会按下列顺序加载系统字体（找到即用）：
+`simhei.ttf` → `Deng.ttf` → `msyh.ttc` → `simsun.ttc` → macOS PingFang → Linux Noto/文泉驿。
+若系统无任一字体，界面仍可运行但中文会显示为方框。
+
+## 功能对照
+
+| 能力 | Python 原版 | Rust 版 |
+|---|---|:--:|
+| 多会话（串口/TCP客户端/TCP服务端/UDP/MQTT） | ✅ | ✅ |
+| 串口参数（波特率/数据位/校验/停止位/流控、热插拔枚举） | ✅ | ✅ |
+| TCP 客户端、TCP 服务端（多客户端 + 定向发送） | ✅ | ✅ |
+| UDP 单播 / 广播 / 组播 | ✅ | ✅ |
+| MQTT 发布/订阅/QoS/保留/遗嘱/退避重连 | ✅ | ✅ |
+| 粘包重组（none / timeout / delimiter / length_prefix） | ✅ | ✅ |
+| ASCII / HEX 收发、定时发送、文件分块发送 | ✅ | ✅ |
+| 结构化日志（限长、方向筛选、暂停、搜索高亮、换行） | ✅ | ✅ |
+| 日志导出 TXT / CSV / Hex dump | ✅ | ✅（时间范围筛选未实现） |
+| CRC8/16/32 + 自定义参数 | ✅ | ✅ |
+| 校验和 SUM8/SUM16/XOR/LRC | ✅ | ✅ |
+| 进制转换、字符串↔Hex、字节序交换、Hex 转文件 | ✅ | ✅ |
+| 自动回复（精确/包含/前缀/正则 + 延时/限频 + 导入导出） | ✅ | ✅ |
+| 报文记录（命名/模式/持久化/一键填入或发送） | ✅ | ✅ |
+| Modbus RTU/TCP 报文构造 | ✅ | ✅ |
+| Modbus 响应解析、异常码提示 | ✅ | ✅（新增独立解析页） |
+| 中/英切换、深/浅色/跟随系统 | ✅ | ✅ |
+| 配置导入/导出、会话持久化 | ✅ | ✅ |
+| 隐私遥测（默认关闭、本地计数、查看/清除） | ✅ | ✅ |
+| 插件发现/SDK（Python 模块动态加载） | ✅ | ⚠️ 改为内置页面 + 启用/禁用 |
+| Modbus 主站轮询、寄存器映射、PLC 模拟器 | ✅ | ❌ 未移植（见「已知差异」） |
+
+## 架构
+
+```
+src/
+  main.rs              桌面入口（窗口、字体、主题初始化）
+  lib.rs               库入口（便于集成测试）
+  model.rs             会话类型/状态/订阅模型（与 Python JSON 结构兼容）
+  config.rs            配置读写（~/.serial_net_tool/config.json）
+  packet.rs            粘包重组（4 种模式）
+  logs.rs              有界日志存储与 TXT/CSV/Hex 导出
+  autoreply.rs         自动回复规则引擎（校验/匹配/限频）
+  records.rs           报文记录持久化
+  tools/
+    crc.rs             通用 CRC + 6 种预置算法
+    check.rs           SUM8/SUM16/XOR/LRC
+    conv.rs            进制/字节序/字符串↔Hex
+    modbus.rs          RTU/TCP 帧编解码、PDU 构造、异常码
+  channel/
+    mod.rs             通道句柄、命令/事件枚举、线程模型
+    serial.rs          串口线程（读写 + 命令轮询）
+    tcp.rs             TCP 客户端 / 服务端（多客户端注册表）
+    udp.rs             UDP（组播加入、广播）
+    mqtt.rs            MQTT（tokio 运行时 + rumqttc 事件循环）
+  ui/
+    mod.rs             主窗口布局（菜单/侧栏/中央/工具栏/状态栏）
+    state.rs           会话运行态（日志、发送、定时、文件、MQTT、事件轮询）
+    params.rs          表单模型 ↔ 会话配置
+    config_form.rs     按会话类型渲染配置表单
+    send_recv.rs       日志视图 + 发送区（虚拟化渲染、搜索高亮）
+    mqtt_panel.rs      发布/订阅/遗嘱
+    tools_panel.rs     10 个工具页
+    dialogs.rs         新建/重命名/设置/导出/插件/确认
+    telemetry.rs       匿名计数
+    widgets.rs         通用小组件
+tests/channels.rs      真实 socket 的通道集成测试
+```
+
+### 线程与事件模型
+
+每个会话一个（TCP 服务端为 N+1 个）I/O 线程，UI 线程永不阻塞：
+
+```
+UI ──ChannelCommand──▶ I/O 线程 ──ChannelEvent──▶ UI（每帧 drain）
+        Send/Close/Subscribe/...      Status/Data/Error/Log/Peers/Subscriptions
+```
+
+- 粘包重组在 I/O 线程内完成，UI 只收到已切分的帧。
+- UI 每 40ms 重绘一次（有活动连接/定时发送时），空闲时 250ms。
+- TCP 服务端维护 `peer -> TcpStream` 注册表，支持「全部/指定客户端」发送。
+- MQTT 使用独立 tokio 运行时；断线后指数退避重连并自动恢复订阅。
+
+### 配置兼容
+
+直接读取 Python 版配置，字段名保持一致（`sessions[].cfg`、`autoreply_rules`、
+`packet_records`、`disabled_plugins`、`log_*` 等）。因此可以：
+
+```bash
+# 用 Rust 版打开原版历史会话/规则/报文记录
+cargo run --release
+```
+
+配置文件位置：`%USERPROFILE%\.serial_net_tool\config.json`（Linux/macOS 为 `~/.serial_net_tool/`）。
+遥测数据单独存于同目录 `telemetry.json`，默认关闭。
+
+## 快捷键
+
+| 快捷键 | 功能 |
+|---|---|
+| `Ctrl+Enter` | 发送当前内容 |
+| `Ctrl+L` | 清空日志 |
+| `Ctrl+F` | 聚焦日志搜索 |
+| `Ctrl+E` | 打开日志导出 |
+
+与原版快捷键对齐（全局生效，无需先聚焦具体控件）。
+
+## 测试
+
+```bash
+cargo test
+```
+
+- 31 个单元测试：CRC 参考向量（CRC-16/MODBUS 0x4B37、CRC-32 0xCBF43926 等）、
+  校验和、字节序、Modbus RTU/TCP 帧、粘包重组、日志导出、自动回复、配置/记录持久化。
+- 6 个集成测试：真实 UDP 收发、UDP 固定端口接收、TCP 服务端多客户端与定向发送、
+  TCP 客户端回环、连接失败上报、分隔符拆包。
+
+UI 冒烟（Windows，可选）：`tools/capture.ps1` 启动并截图窗口，`tools/click.ps1` 模拟点击；
+本次开发即用它们完成端到端验证（打开 UDP 组播会话 → 收发包 → 日志/统计正确）。
+
+## 已知差异 / 未移植
+
+1. **Modbus 主站/从站引擎**（`engine.py`、`register_map.py`）与 **PLC 模拟器**未移植；
+   Rust 版提供报文构造器与帧解析器。主站轮询、寄存器表、从站应答可作为下一步。
+2. **插件动态加载**：Python 的模块扫描/SDK 不适用于 Rust；内置扩展（字节反转、编解码）
+   作为工具页存在，可在「插件管理」中启用/禁用并持久化。
+3. **日志导出时间范围**：保留了 TX/RX 与时间戳/方向开关，未实现起止时间选择。
+4. **串口能力受 `serialport` 限制**：不支持 Mark/Space 校验与 1.5 停止位
+   （界面仍保留选项，打开时分别退化为 None / 1 位）；原版由 pyserial 支持。
+5. **遥测**：仅本地计数，不联网；与 Python 版一致默认关闭。
+6. **界面细节**：egui 无原生 Dock/多窗口机制，工具面板为可拖拽宽度的右侧栏，
+   窗口型工具改为工具页；整体布局与原版一致（左会话、中收发、右工具、底状态栏）。
+
+## 开发脚本
+
+`tools/capture.ps1`、`tools/click.ps1` 是 Windows 下的 UI 截图/点击辅助脚本（仅开发用，
+依赖 user32 DPI 感知，用于自动化冒烟与截图）。示例配置见 `testdata/config_demo.json`。
+
+## 许可
+
+与原项目保持一致（开源）。原版实现见 `D:\projects\workbuddy\serial_net_tool`。

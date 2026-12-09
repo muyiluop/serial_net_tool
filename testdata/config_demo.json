@@ -1,0 +1,52 @@
+{
+  "language": "zh",
+  "theme": "dark",
+  "telemetry": false,
+  "rx_timestamp": true,
+  "default_encoding": "utf-8",
+  "log_max_lines": 5000,
+  "log_wrap": false,
+  "log_filter_dir": "both",
+  "disabled_plugins": [],
+  "sessions": [
+    {
+      "id": "s1",
+      "kind": "serial",
+      "name": "串口 · 水表",
+      "cfg": {"port": "COM6", "baud": "115200", "bytesize": "8", "parity": "N", "stopbits": "1", "xonxoff": false, "rtscts": false}
+    },
+    {
+      "id": "s2",
+      "kind": "tcp_client",
+      "name": "TCP 客户端",
+      "cfg": {"host": "127.0.0.1", "port": 9000, "pkt_mode": "delimiter", "pkt_delimiter": "0D 0A", "pkt_keep_delimiter": false}
+    },
+    {
+      "id": "s3",
+      "kind": "tcp_server",
+      "name": "TCP 服务端",
+      "cfg": {"port": 8080, "pkt_mode": "none"}
+    },
+    {
+      "id": "s4",
+      "kind": "udp",
+      "name": "UDP 组播",
+      "cfg": {"host": "239.0.0.1", "port": 9001, "local_port": 9001, "multicast": true, "multicast_group": "239.0.0.1", "multicast_iface": "0.0.0.0", "broadcast": false}
+    },
+    {
+      "id": "s5",
+      "kind": "mqtt",
+      "name": "MQTT Broker",
+      "cfg": {"host": "test.mosquitto.org", "port": 1883, "client_id": "snt-rust", "username": "", "password": "", "keepalive": 60, "use_tls": false,
+              "publish_topic": "sensor/cmd", "publish_qos": 0, "publish_retain": false,
+              "subscriptions": [{"topic": "sensor/#", "qos": 0}],
+              "lwt_enable": true, "lwt_topic": "sensor/status", "lwt_payload": "offline", "lwt_qos": 0, "lwt_retain": true}
+    }
+  ],
+  "autoreply_rules": [
+    {"match": "exact", "pattern": "AA", "reply": "BB", "reply_mode": "ascii", "delay_ms": 0, "rate_limit_ms": 100, "enabled": true}
+  ],
+  "packet_records": [
+    {"id": "r1", "name": "读取保持寄存器", "text": "01 03 00 00 00 01 84 0A", "mode": "hex", "created": 1.0}
+  ]
+}

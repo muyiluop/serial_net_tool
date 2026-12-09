@@ -1,0 +1,14 @@
+# 使用清华 TUNA 稀疏索引，避免 git 索引全量拉取（首个构建会慢，后续有缓存）。
+[source.crates-io]
+replace-with = "tuna-sparse"
+
+[source.tuna-sparse]
+registry = "sparse+https://mirrors.tuna.tsinghua.edu.cn/crates.io-index/"
+
+[net]
+retry = 10
+
+[http]
+timeout = 120
+multiplexing = false
+
