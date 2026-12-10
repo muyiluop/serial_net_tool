@@ -149,9 +149,21 @@ mod tests {
         port
     }
 
+    /// 手动验证线上目录（需要网络）：
+    /// `SNP_CATALOG=https://…/plugins/index.json cargo test --lib fetch_live_catalog -- --ignored`
     #[test]
-    fn fetch_catalog_over_http() {
-        let body = br#"{"schema":1,"api":1,"plugins":[{"id":"demo","version":"0.1.0","api":1,"name_zh":"Demo","download":"http://127.0.0.1/x.zip"}]}"#.to_vec();
+    #[ignore = "需要网络，手动运行"]
+    fn fetch_live_catalog() {
+        let url = std::env::var("SNP_CATALOG").expect("设置 SNP_CATALOG");
+        let catalog = fetch_catalog(&url).unwrap();
+        assert!(!catalog.plugins.is_empty(), "线上目录为空");
+        for entry in &catalog.plugins {
+            assert!(!entry.download.is_empty(), "{} 缺少下载地址", entry.id);
+        }
+    }
+
+    #[test]
+    fn fetch_catalog_over_http() {        let body = br#"{"schema":1,"api":1,"plugins":[{"id":"demo","version":"0.1.0","api":1,"name_zh":"Demo","download":"http://127.0.0.1/x.zip"}]}"#.to_vec();
         let port = serve_once(body);
         let catalog = fetch_catalog(&format!("http://127.0.0.1:{port}/index.json")).unwrap();
         assert_eq!(catalog.plugins.len(), 1);
