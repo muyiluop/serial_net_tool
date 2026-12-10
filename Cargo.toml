@@ -7,6 +7,11 @@ description = "串口与网络调试工具（Rust + egui 重构版）"
 license = "MIT"
 readme = "README.md"
 
+[workspace]
+members = [".", "crates/snp-plugin-abi", "crates/snp-plugin-sdk", "plugins/modbus_sim"]
+default-members = ["."]
+resolver = "2"
+
 [dependencies]
 base64 = "0.23.1"
 chrono = "0.4.45"
@@ -22,8 +27,13 @@ rumqttc = { version = "0.25.1", features = ["use-rustls"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 serialport = "4.10.1"
+sha2 = "0.10.9"
+snp-plugin-abi = { path = "crates/snp-plugin-abi" }
 tokio = { version = "1.54.1", features = ["rt", "sync", "time"] }
+ureq = "3.6.0"
+wasmtime = "34.0.2"
 windows-sys = { version = "0.101.0", features = ["Win32_System_Registry", "Win32_Foundation"] }
+zip = "7.3.0"
 
 [profile.release]
 opt-level = 3

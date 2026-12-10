@@ -174,6 +174,8 @@ pub struct SessionState {
     pub collapsed: bool,
     pub note: String,
     pub last_error: String,
+    /// 待转发给插件协议的接收数据（宿主在轮询后取走）。
+    pub plugin_rx: Vec<(Vec<u8>, Option<String>)>,
 }
 
 impl SessionState {
@@ -221,6 +223,7 @@ impl SessionState {
             collapsed: false,
             note: String::new(),
             last_error: String::new(),
+            plugin_rx: Vec::new(),
         }
     }
 
@@ -387,6 +390,11 @@ impl SessionState {
                 rec.topic = topic;
             }
             self.append_record(rec);
+        }
+
+        // 交给绑定的插件协议（宿主在 poll 之后统一取走）
+        if self.session.plugins.iter().any(|b| b.enabled) {
+            self.plugin_rx.push((data.to_vec(), peer.clone()));
         }
 
         for (reply, delay_ms) in autoreply.match_data(data) {

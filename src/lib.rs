@@ -17,6 +17,7 @@ pub mod i18n;
 pub mod logs;
 pub mod model;
 pub mod packet;
+pub mod plugin;
 pub mod records;
 pub mod theme;
 pub mod tools;

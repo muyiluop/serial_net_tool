@@ -97,6 +97,9 @@ pub struct Session {
     pub name: String,
     #[serde(default)]
     pub cfg: serde_json::Map<String, serde_json::Value>,
+    /// 绑定的插件协议（顶层的插件键 Python 版会整份保存，放 cfg 里会被重建丢掉）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugins: Vec<snp_plugin_abi::Binding>,
 }
 
 impl Session {
@@ -106,6 +109,7 @@ impl Session {
             kind,
             name,
             cfg: serde_json::Map::new(),
+            plugins: Vec::new(),
         }
     }
 

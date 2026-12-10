@@ -170,13 +170,40 @@ cargo run --release
 
 除新增的 `Ctrl+N` / `Ctrl+,` 外与原版一致；全部全局生效，无需先聚焦具体控件。
 
+## 插件
+
+插件是**运行期加载的 wasm 模块**（wasmtime），新增协议/设备模拟不用重新编译宿主：
+
+- **安装**：`工具 → 插件管理` 里选本地 zip，或配置在线目录地址后拉取 `index.json`；
+- **目录**：`%USERPROFILE%\.serial_net_tool\plugins\<id>\`（`manifest.json` + `plugin.wasm`）；
+- **绑定**：会话头部「插件」→ 绑定协议；插件面板里的参数随会话保存；
+- **权限**：插件没有文件/网络权限，收发都走宿主：RX 由宿主转发，TX 走正常发送路径
+  （日志标 TX、统计计入）；
+- **示例**：`plugins/modbus_sim` —— Modbus RTU/MBAP 从站，支持 FC 01/02/03/04/05/06/0F/10，
+  32 个保持寄存器 + 32 个线圈，面板可直接改值。
+
+| 插件管理 | 从站面板 |
+|---|---|
+| ![插件管理](docs/screenshot-plugin-manager.png) | ![Modbus 从站面板](docs/screenshot-plugin-panel.png) |
+
+开发插件（独立 crate，不依赖宿主源码）：
+
+```bash
+rustup target add wasm32-wasip1
+cargo new --lib my_plugin      # crate-type = ["cdylib"]
+cargo build --release --target wasm32-wasip1
+# 把 manifest.json + plugin.wasm 打成 zip 即可安装
+```
+
+接口、manifest 格式、JSON UI 节点见 [docs/plugin-design.md](docs/plugin-design.md)。
+
 ## 测试
 
 ```bash
 cargo test
 ```
 
-- 36 个单元测试：CRC 参考向量（CRC-16/MODBUS 0x4B37、CRC-32 0xCBF43926 等）、
+- 40 个单元测试：CRC 参考向量（CRC-16/MODBUS 0x4B37、CRC-32 0xCBF43926 等）、
   校验和、字节序、Modbus RTU/TCP 帧、粘包重组、日志导出、自动回复、配置/记录持久化。
 - 6 个集成测试：真实 UDP 收发、UDP 固定端口接收、TCP 服务端多客户端与定向发送、
   TCP 客户端回环、连接失败上报、分隔符拆包。
@@ -188,9 +215,9 @@ UI 冒烟（Windows，可选）：`tools/capture.ps1` 启动并截图窗口，`t
 
 1. **Modbus 主站/从站引擎**（`engine.py`、`register_map.py`）与 **PLC 模拟器**未移植；
    Rust 版提供报文构造器与帧解析器。主站轮询、寄存器表、从站应答可作为下一步。
-2. **插件动态加载**：Python 的模块扫描/SDK 不适用于 Rust；内置扩展（字节反转、编解码）
-   作为工具页存在，可在「插件管理」中启用/禁用并持久化。插件机制（新会话类型、协议扩展、
-   工具页）的设计见 [docs/plugin-design.md](docs/plugin-design.md)。
+2. **插件动态加载**：Rust 版改为 **wasm 运行期加载**（wasmtime），插件可在线安装、
+   不依赖宿主源码；Python 的模块扫描/SDK 不再适用，内置扩展（字节反转、编解码）仍是工具页。
+   插件接口与示例见 [docs/plugin-design.md](docs/plugin-design.md) 和 `plugins/modbus_sim`。
 3. **日志导出时间范围**：保留了 TX/RX 与时间戳/方向开关，未实现起止时间选择。
 4. **串口能力受 `serialport` 限制**：不支持 Mark/Space 校验与 1.5 停止位
    （界面仍保留选项，打开时分别退化为 None / 1 位）；原版由 pyserial 支持。

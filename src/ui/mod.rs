@@ -7,6 +7,8 @@ mod icons;
 mod layout;
 mod mqtt_panel;
 mod params;
+mod plugin_manager;
+mod plugin_ui;
 mod send_recv;
 mod state;
 mod telemetry;
@@ -46,6 +48,21 @@ pub enum Action {
     SetToolsVisible(bool),
     SetSidebarCollapsed(bool),
     OpenConfig(usize),
+    PluginBind {
+        session: usize,
+        plugin: String,
+        protocol: String,
+    },
+    PluginUnbind {
+        session: usize,
+        plugin: String,
+        protocol: String,
+    },
+    PluginOpenPanel {
+        session: usize,
+        plugin: String,
+        protocol: String,
+    },
 }
 
 enum Dialog {
@@ -55,7 +72,7 @@ enum Dialog {
     Rename(dialogs::RenameState),
     Settings(dialogs::SettingsState),
     Export(dialogs::ExportState),
-    Plugins(dialogs::PluginsState),
+    Plugins,
     Confirm(dialogs::ConfirmState),
 }
 
@@ -86,6 +103,15 @@ pub struct App {
     ports_rx: Option<crossbeam_channel::Receiver<Vec<String>>>,
     ports_at: Instant,
     theme_check_at: Instant,
+
+    plugins: crate::plugin::PluginManager,
+    plugin_panels: Vec<plugin_ui::PluginPanel>,
+    plugin_tick_clock: crate::plugin::runtime::TickClock,
+    plugin_catalog: Option<snp_plugin_abi::Catalog>,
+    plugin_catalog_url: String,
+    plugin_msg: Option<String>,
+    plugin_busy: Option<String>,
+    plugin_job: Option<crossbeam_channel::Receiver<plugin_manager::PluginJob>>,
 }
 
 impl App {
@@ -105,7 +131,20 @@ impl App {
         telemetry.record(&config, "app_launch", 1);
         telemetry.record(&config, "plugin_loaded", 2);
 
-        Self {
+        let mut plugins = crate::plugin::PluginManager::new(App::plugin_dir());
+        let disabled: Vec<String> = config
+            .get_array("disabled_plugins")
+            .into_iter()
+            .filter_map(|v| v.as_str().map(|s| s.to_owned()))
+            .collect();
+        plugins.reload(&disabled);
+
+        let plugin_catalog_url = config.get_str(
+            "plugin_catalog_url",
+            crate::plugin::install::DEFAULT_CATALOG_URL,
+        );
+
+        let mut app = Self {
             config,
             lang,
             theme_mode,
@@ -127,7 +166,20 @@ impl App {
             ports_rx: Some(spawn_port_scan()),
             ports_at: Instant::now(),
             theme_check_at: Instant::now(),
+            plugins,
+            plugin_panels: Vec::new(),
+            plugin_tick_clock: Default::default(),
+            plugin_catalog: None,
+            plugin_catalog_url,
+            plugin_msg: None,
+            plugin_busy: None,
+            plugin_job: None,
+        };
+        // 启动时把已绑定的协议实例化，未连接的会话也能查看/编辑插件面板
+        for idx in 0..app.sessions.len() {
+            app.plugin_attach_session(idx);
         }
+        app
     }
 
     pub fn refresh_theme(&mut self, ctx: &egui::Context) {
@@ -157,6 +209,8 @@ impl App {
             session.poll_events(&mut self.autoreply, self.lang, &encoding);
             session.tick(&encoding);
         }
+        self.plugin_pump();
+        self.plugin_tick(Instant::now());
     }
 
     fn has_active_work(&self) -> bool {
@@ -165,7 +219,8 @@ impl App {
                 || s.timer_running
                 || s.file.sending
                 || !s.delayed_replies.is_empty()
-        })
+        }) || !self.plugin_panels.is_empty()
+            || self.plugin_job.is_some()
     }
 
     // ================= 动作处理 =================
@@ -217,13 +272,7 @@ impl App {
                     });
                 }
                 Action::OpenPlugins => {
-                    let disabled = self
-                        .config
-                        .get_array("disabled_plugins")
-                        .into_iter()
-                        .filter_map(|v| v.as_str().map(|s| s.to_owned()))
-                        .collect();
-                    self.dialog = Dialog::Plugins(dialogs::PluginsState { disabled });
+                    self.dialog = Dialog::Plugins;
                 }
                 Action::NewRecord { text, mode } => {
                     let rec =
@@ -258,6 +307,92 @@ impl App {
                 }
                 Action::SetSidebarCollapsed(collapsed) => self.sidebar_collapsed = collapsed,
                 Action::OpenConfig(idx) => self.open_config_dialog(idx, false, false),
+                Action::PluginBind {
+                    session,
+                    plugin,
+                    protocol,
+                } => {
+                    let Some((session_id, kind, open)) = self.sessions.get(session).map(|s| {
+                        (
+                            s.session.id.clone(),
+                            s.session.kind.code().to_owned(),
+                            s.is_open(),
+                        )
+                    }) else {
+                        continue;
+                    };
+                    if let Some(s) = self.sessions.get_mut(session)
+                        && !s
+                            .session
+                            .plugins
+                            .iter()
+                            .any(|b| b.plugin == plugin && b.protocol == protocol)
+                    {
+                        s.session.plugins.push(snp_plugin_abi::Binding::new(
+                            plugin.clone(),
+                            protocol.clone(),
+                        ));
+                    }
+                    if open {
+                        let key = App::plugin_session_key(&session_id);
+                        let cfg = self.sessions[session]
+                            .session
+                            .plugins
+                            .iter()
+                            .find(|b| b.plugin == plugin && b.protocol == protocol)
+                            .map(|b| b.config.clone())
+                            .unwrap_or(serde_json::Value::Null);
+                        if let Err(e) =
+                            self.plugins
+                                .attach(&plugin, &protocol, key, &kind, &cfg)
+                        {
+                            self.set_status(format!("插件 {plugin}: {e}"));
+                        }
+                        self.plugin_apply_out();
+                    }
+                    self.plugin_open_panel(&session_id, &plugin, &protocol);
+                    self.save_sessions();
+                }
+                Action::PluginUnbind {
+                    session,
+                    plugin,
+                    protocol,
+                } => {
+                    let Some((session_id, open)) = self
+                        .sessions
+                        .get(session)
+                        .map(|s| (s.session.id.clone(), s.is_open()))
+                    else {
+                        continue;
+                    };
+                    if open {
+                        let key = App::plugin_session_key(&session_id);
+                        self.plugins.detach(&plugin, &protocol, key);
+                    }
+                    if let Some(s) = self.sessions.get_mut(session) {
+                        s.session
+                            .plugins
+                            .retain(|b| !(b.plugin == plugin && b.protocol == protocol));
+                    }
+                    self.plugin_panels.retain(|p| {
+                        !(p.session == session_id && p.plugin == plugin && p.protocol == protocol)
+                    });
+                    self.save_sessions();
+                }
+                Action::PluginOpenPanel {
+                    session,
+                    plugin,
+                    protocol,
+                } => {
+                    let Some(session_id) = self
+                        .sessions
+                        .get(session)
+                        .map(|s| s.session.id.clone())
+                    else {
+                        continue;
+                    };
+                    self.plugin_open_panel(&session_id, &plugin, &protocol);
+                }
             }
         }
         let _ = ctx;
@@ -329,6 +464,7 @@ impl App {
     fn toggle_session(&mut self, idx: usize) {
         let is_open = self.sessions.get(idx).map(|s| s.is_open()).unwrap_or(false);
         if is_open {
+            self.plugin_detach_session(idx);
             if let Some(session) = self.sessions.get_mut(idx) {
                 session.close();
             }
@@ -358,6 +494,7 @@ impl App {
                 self.telemetry.record(&cfg, telemetry_key, 1);
             }
         }
+        self.plugin_attach_session(idx);
     }
 
     // ================= 布局 =================
@@ -903,6 +1040,7 @@ impl App {
     fn session_view(&mut self, ui: &mut Ui, idx: usize, encoding: &str, actions: &mut Vec<Action>) {
         let lang = self.lang;
         let palette = self.palette;
+        let plugin_data = self.plugin_menu_data(idx);
 
         let s = &mut self.sessions[idx];
         let title = state::session_title(&s.session, lang);
@@ -966,6 +1104,15 @@ impl App {
                             actions.push(Action::OpenConfig(idx));
                         }
 
+                        plugin_ui::header_menu(
+                            ui,
+                            lang,
+                            &palette,
+                            idx,
+                            &plugin_data,
+                            actions,
+                        );
+
                         widgets::status_badge(
                             ui,
                             &palette,
@@ -1020,6 +1167,16 @@ impl App {
         let lang = self.lang;
         let palette = self.palette;
 
+        if matches!(self.dialog, Dialog::Plugins) {
+            let mut open = true;
+            self.plugin_manager_window(ctx, &mut open);
+            self.plugin_poll_job();
+            if !open {
+                self.dialog = Dialog::None;
+            }
+            return;
+        }
+
         if matches!(self.dialog, Dialog::Config(_)) {
             let ports = self.ports.clone();
             let outcome = if let Dialog::Config(state) = &mut self.dialog {
@@ -1040,7 +1197,7 @@ impl App {
                 Dialog::Rename(s) => dialogs::rename_window(ctx, lang, &palette, s),
                 Dialog::Settings(s) => dialogs::settings_window(ctx, lang, &palette, s),
                 Dialog::Export(s) => dialogs::export_window(ctx, lang, &palette, s),
-                Dialog::Plugins(s) => dialogs::plugins_window(ctx, lang, &palette, s),
+                Dialog::Plugins => Outcome::None,
                 Dialog::Confirm(s) => dialogs::confirm_window(ctx, lang, &palette, s),
             }
         };
@@ -1088,22 +1245,6 @@ impl App {
                 self.refresh_theme(ctx);
                 self.dialog = Dialog::None;
                 self.set_status(tr(self.lang, "lang_hint").to_owned());
-            }
-            Outcome::ApplyPlugins(disabled) => {
-                let value = serde_json::Value::Array(
-                    disabled
-                        .iter()
-                        .map(|d| serde_json::Value::String(d.clone()))
-                        .collect(),
-                );
-                self.config.set("disabled_plugins", value);
-                // 若当前页被禁用，回到 CRC
-                if let Some(id) = self.tools.page.plugin_id()
-                    && disabled.iter().any(|d| d == id)
-                {
-                    self.tools.page = tools_panel::ToolPage::Crc;
-                }
-                self.dialog = Dialog::None;
             }
             Outcome::Export(state) => {
                 match dialogs::save_export(&state) {
@@ -1251,6 +1392,7 @@ impl eframe::App for App {
         self.sidebar(ctx, &mut actions);
         self.tools_sidebar(ctx, &mut actions);
         self.central(ctx, &mut actions);
+        self.plugin_windows(ctx);
         self.dialogs(ctx);
         self.handle_actions(actions, ctx);
 

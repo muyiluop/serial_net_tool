@@ -114,10 +114,6 @@ impl ExportState {
     }
 }
 
-pub struct PluginsState {
-    pub disabled: Vec<String>,
-}
-
 #[derive(Clone)]
 pub struct ConfirmState {
     pub title: String,
@@ -138,7 +134,6 @@ pub enum Outcome {
     CreateSession(ChannelKind, String),
     Rename(usize, String),
     ApplySettings(SettingsState),
-    ApplyPlugins(Vec<String>),
     Export(ExportState),
     Confirm(ConfirmAction),
 }
@@ -488,90 +483,6 @@ impl ExportState {
     pub fn records_len(&self) -> usize {
         self.records.len()
     }
-}
-
-pub fn plugins_window(
-    ctx: &egui::Context,
-    lang: Lang,
-    palette: &Palette,
-    state: &mut PluginsState,
-) -> Outcome {
-    let mut outcome = Outcome::None;
-    let mut open = true;
-    egui::Window::new(tr(lang, "plugin_manager"))
-        .collapsible(false)
-        .resizable(false)
-        .default_width(560.0)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .open(&mut open)
-        .show(ctx, |ui| {
-            ui.label(
-                RichText::new(tr(lang, "plugins_loaded_hint"))
-                    .size(11.0)
-                    .color(palette.text_dim),
-            );
-            ui.add_space(4.0);
-            egui::Grid::new("plugin_grid")
-                .num_columns(3)
-                .spacing([12.0, 6.0])
-                .show(ui, |ui| {
-                    ui.label(RichText::new(tr(lang, "col_enabled")).size(11.0));
-                    ui.label(RichText::new(tr(lang, "name")).size(11.0));
-                    ui.label(RichText::new(tr(lang, "status")).size(11.0));
-                    ui.end_row();
-                    for (id, name, version) in [
-                        ("reverse", "字节反转", "1.0"),
-                        ("codec_tool", "编解码工具", "1.0"),
-                    ] {
-                        let mut enabled = !state.disabled.iter().any(|d| d == id);
-                        if ui.checkbox(&mut enabled, "").changed() {
-                            if enabled {
-                                state.disabled.retain(|d| d != id);
-                            } else if !state.disabled.iter().any(|d| d == id) {
-                                state.disabled.push(id.to_owned());
-                            }
-                        }
-                        ui.label(format!("{name}  v{version}"));
-                        ui.label(
-                            RichText::new(if enabled {
-                                tr(lang, "enabled")
-                            } else {
-                                tr(lang, "error_or_disabled")
-                            })
-                            .size(11.0)
-                            .color(if enabled {
-                                palette.ok
-                            } else {
-                                palette.err
-                            }),
-                        );
-                        ui.end_row();
-                    }
-                });
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(tr(lang, "ok")).color(palette.accent_text),
-                            )
-                            .fill(palette.primary),
-                        )
-                        .clicked()
-                    {
-                        outcome = Outcome::ApplyPlugins(state.disabled.clone());
-                    }
-                    if ui.button(tr(lang, "cancel")).clicked() {
-                        outcome = Outcome::Close;
-                    }
-                });
-            });
-        });
-    if matches!(outcome, Outcome::None) && !open {
-        return Outcome::Close;
-    }
-    outcome
 }
 
 pub fn confirm_window(

@@ -62,6 +62,8 @@ fn extra(lang: Lang, key: &str) -> Option<&'static str> {
         (Lang::En, "expand_sidebar") => "Expand session list",
         (Lang::Zh, "new_session") => "新建会话",
         (Lang::En, "new_session") => "New Session",
+        (Lang::Zh, "plugins") => "插件",
+        (Lang::En, "plugins") => "Plugins",
         (Lang::Zh, "theme_switch_hint") => "点击切换主题：深色 → 浅色 → 跟随系统",
         (Lang::En, "theme_switch_hint") => "Click to cycle theme: dark → light → system",
         (Lang::Zh, "err_port_required") => "请填写串口",
