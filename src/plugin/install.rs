@@ -10,10 +10,7 @@ pub const DEFAULT_CATALOG_URL: &str =
     "https://raw.githubusercontent.com/muyiluop/serial_net_tool/rust/plugins/index.json";
 
 pub fn fetch_catalog(url: &str) -> Result<Catalog, String> {
-    let agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(10)))
-        .build()
-        .new_agent();
+    let agent = crate::net::agent(url, Duration::from_secs(10));
     let mut response = agent
         .get(url)
         .call()
@@ -26,10 +23,7 @@ pub fn fetch_catalog(url: &str) -> Result<Catalog, String> {
 }
 
 pub fn download(url: &str) -> Result<Vec<u8>, String> {
-    let agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(60)))
-        .build()
-        .new_agent();
+    let agent = crate::net::agent(url, Duration::from_secs(60));
     let mut response = agent
         .get(url)
         .call()
@@ -93,7 +87,10 @@ pub fn install_file(path: &Path, root: &Path) -> Result<Manifest, String> {
     install_zip(&bytes, root)
 }
 
-pub fn install_catalog_entry(entry: &snp_plugin_abi::CatalogEntry, root: &Path) -> Result<Manifest, String> {
+pub fn install_catalog_entry(
+    entry: &snp_plugin_abi::CatalogEntry,
+    root: &Path,
+) -> Result<Manifest, String> {
     let bytes = download(&entry.download)?;
     if let Some(expected) = &entry.sha256 {
         let actual = crate::plugin::runtime::sha256_hex(&bytes);
@@ -163,7 +160,8 @@ mod tests {
     }
 
     #[test]
-    fn fetch_catalog_over_http() {        let body = br#"{"schema":1,"api":1,"plugins":[{"id":"demo","version":"0.1.0","api":1,"name_zh":"Demo","download":"http://127.0.0.1/x.zip"}]}"#.to_vec();
+    fn fetch_catalog_over_http() {
+        let body = br#"{"schema":1,"api":1,"plugins":[{"id":"demo","version":"0.1.0","api":1,"name_zh":"Demo","download":"http://127.0.0.1/x.zip"}]}"#.to_vec();
         let port = serve_once(body);
         let catalog = fetch_catalog(&format!("http://127.0.0.1:{port}/index.json")).unwrap();
         assert_eq!(catalog.plugins.len(), 1);
@@ -220,8 +218,7 @@ mod tests {
         {
             let file = std::fs::File::create(&zip_path).unwrap();
             let mut zip = zip::ZipWriter::new(file);
-            let options: zip::write::SimpleFileOptions =
-                zip::write::SimpleFileOptions::default();
+            let options: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default();
             zip.start_file("manifest.json", options).unwrap();
             zip.write_all(
                 br#"{"schema":1,"id":"demo","version":"0.1.0","api":1,"name_zh":"Demo","wasm":"plugin.wasm"}"#,
@@ -249,8 +246,7 @@ mod tests {
         {
             let file = std::fs::File::create(&zip_path).unwrap();
             let mut zip = zip::ZipWriter::new(file);
-            let options: zip::write::SimpleFileOptions =
-                zip::write::SimpleFileOptions::default();
+            let options: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default();
             zip.start_file("../../evil.txt", options).unwrap();
             zip.write_all(b"x").unwrap();
             zip.finish().unwrap();
@@ -261,4 +257,3 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
-

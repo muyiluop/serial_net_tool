@@ -211,14 +211,31 @@ cargo build --release --target wasm32-wasip1
 
 本地预演：`python tools/ci/package_plugins.py`（产物在 `dist-plugins/`，index 写入 `plugins/index.json`）。
 
+## 网络代理
+
+取在线目录、下载插件包这类 HTTP 请求会**自动使用系统代理**，不需要在应用里再填一遍：
+
+1. 环境变量 `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY`（大小写均可）；
+2. Windows「设置 → 网络和 Internet → 代理」里的手动代理（注册表 `Internet Settings`，
+   支持 `http=…;https=…` 这种按协议分开的写法）；
+3. 只配了自动配置脚本（PAC）时，会尽力从脚本里取第一个 `PROXY host:port`。
+
+`NO_PROXY` / `ProxyOverride` 里列出的主机（含 `<local>`、`127.*`、`192.168.*`）走直连。
+插件管理窗口会显示当前识别结果，例如「网络代理：http://127.0.0.1:7897（Windows 系统代理）」。
+代理只在 HTTP 出站请求上生效；串口、TCP/UDP、MQTT 是原始套接字，仍然直连。
+
+实现见 [`src/net.rs`](src/net.rs)，请求走的是 `ureq` 的 CONNECT 隧道（HTTP/HTTPS 都适用）。
+
 ## 测试
 
 ```bash
 cargo test
 ```
 
-- 43 个单元测试：CRC 参考向量（CRC-16/MODBUS 0x4B37、CRC-32 0xCBF43926 等）、
-  校验和、字节序、Modbus RTU/TCP 帧、粘包重组、日志导出、自动回复、配置/记录持久化。
+- 49 个单元测试：CRC 参考向量（CRC-16/MODBUS 0x4B37、CRC-32 0xCBF43926 等）、
+  校验和、字节序、Modbus RTU/TCP 帧、粘包重组、日志导出、自动回复、配置/记录持久化、
+  插件加载（含真实 wasm 端到端）、代理识别（注册表/PAC 解析、CONNECT 隧道）。
+  另有 2 个需要手动运行（`--ignored`）：线上目录抓取、本机代理识别。
 - 6 个集成测试：真实 UDP 收发、UDP 固定端口接收、TCP 服务端多客户端与定向发送、
   TCP 客户端回环、连接失败上报、分隔符拆包。
 
@@ -246,7 +263,13 @@ UI 冒烟（Windows，可选）：`tools/capture.ps1` 启动并截图窗口，`t
 
 ## 图标
 
-工具条与会话类型图标使用 [Lucide](https://lucide.dev) 的 SVG 图标（ISC 许可），
+**应用图标**（exe / 任务栏 / 窗口标题栏）：青绿圆角方块 + 白色双向箭头，源文件
+`assets/icon.png`（256）与 `assets/icon.ico`（16/24/32/48/64/128/256 逐尺寸渲染），
+由 `python tools/make_icon.py` 生成。`build.rs` 用 `winresource` 把 `.ico` 编进 exe
+（资源管理器/任务栏/Alt+Tab 取的就是它），`main.rs` 用同一份 PNG 设置窗口图标；
+改图标只需重跑脚本再编译。
+
+**界面图标**：工具条与会话类型图标使用 [Lucide](https://lucide.dev) 的 SVG 图标（ISC 许可），
 内嵌于 `assets/icons/`，许可证见 [assets/icons/LICENSE](assets/icons/LICENSE)；
 SVG 线条统一归一化为白色，运行时由 `egui_extras` 的 SVG 加载器渲染并用主题色 tint：
 深色主题使用更亮的灰（约 `#c3c9d0`），浅色主题使用正文灰，选中态使用强调色。

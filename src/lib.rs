@@ -16,6 +16,7 @@ pub mod config;
 pub mod i18n;
 pub mod logs;
 pub mod model;
+pub mod net;
 pub mod packet;
 pub mod plugin;
 pub mod records;

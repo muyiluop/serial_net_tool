@@ -28,6 +28,18 @@ fn install_panic_hook() {
     }));
 }
 
+/// 窗口/任务栏图标（与 exe 图标同源，`tools/make_icon.py` 生成）。
+fn window_icon() -> egui::IconData {
+    let bytes = include_bytes!("../assets/icon.png");
+    match eframe::icon_data::from_png_bytes(bytes) {
+        Ok(icon) => icon,
+        Err(err) => {
+            eprintln!("读取图标失败：{err}");
+            egui::IconData::default()
+        }
+    }
+}
+
 fn main() -> eframe::Result<()> {
     install_panic_hook();
 
@@ -40,7 +52,8 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1100.0, 660.0])
             .with_min_inner_size([960.0, 580.0])
-            .with_title("串口与网络调试工具"),
+            .with_title("串口与网络调试工具")
+            .with_icon(window_icon()),
         ..Default::default()
     };
 

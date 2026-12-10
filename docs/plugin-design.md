@@ -397,6 +397,9 @@ cargo build --release --target wasm32-wasip1
 - **安装后立即加载**（wasm 没有文件锁问题），不需要重启；更新同理，先实例化新版本，
   成功后替换旧实例；
 - 卸载：drop 实例 → 删目录，同样不需要重启；
+- 网络：取 `index.json`、下载 zip 都走宿主 [`src/net.rs`](../src/net.rs)，
+  自动识别环境变量 / Windows 系统代理 / PAC，遵守 `NO_PROXY`、`ProxyOverride`，
+  请求经 HTTP CONNECT 隧道发出；插件自己仍然没有网络权限；
 - 可选签名：manifest 带 ed25519 签名，宿主内置公钥校验官方插件。
 
 **仓库里的自动发布**：`.github/workflows/plugins.yml` 在 `rust` 分支改动 `plugins/**` 时，

@@ -30,7 +30,8 @@ impl App {
         if disabled {
             list.push(id.to_owned());
         }
-        let values: Vec<serde_json::Value> = list.into_iter().map(serde_json::Value::String).collect();
+        let values: Vec<serde_json::Value> =
+            list.into_iter().map(serde_json::Value::String).collect();
         self.config
             .set("disabled_plugins", serde_json::Value::Array(values));
         self.plugin_reload();
@@ -210,7 +211,9 @@ impl App {
                         for plugin in &self.plugins.plugins {
                             ui.label(plugin.manifest.name(true));
                             ui.label(RichText::new(&plugin.manifest.version).monospace());
-                            ui.label(RichText::new(format!("v{}", plugin.manifest.api)).monospace());
+                            ui.label(
+                                RichText::new(format!("v{}", plugin.manifest.api)).monospace(),
+                            );
                             match (&plugin.error, plugin.enabled) {
                                 (Some(e), _) => {
                                     ui.label(RichText::new("加载失败").color(palette.err))
@@ -220,9 +223,7 @@ impl App {
                                     ui.label(RichText::new("已启用").color(palette.ok));
                                 }
                                 (None, false) => {
-                                    ui.label(
-                                        RichText::new("已禁用").color(palette.text_dim),
-                                    );
+                                    ui.label(RichText::new("已禁用").color(palette.text_dim));
                                 }
                             }
                             ui.horizontal(|ui| {
@@ -271,6 +272,27 @@ impl App {
                         check_catalog = true;
                     }
                 });
+                // 取目录/下载走的代理，让用户知道网络请求会怎么发
+                let proxy_text = match crate::net::status() {
+                    crate::net::ProxyStatus::Proxy(p) => {
+                        format!("网络代理：{}（{}）", p.url, p.source.label(lang))
+                    }
+                    crate::net::ProxyStatus::Pac(url) => {
+                        format!("网络代理：自动配置脚本 {url}（请求时解析）")
+                    }
+                    crate::net::ProxyStatus::Direct => {
+                        "网络代理：直连（未检测到系统代理）".to_owned()
+                    }
+                };
+                ui.label(
+                    RichText::new(&proxy_text)
+                        .size(11.0)
+                        .color(palette.text_dim),
+                )
+                .on_hover_text(
+                    "在线目录与插件包下载会自动使用系统代理：\
+                         Windows 设置里的手动代理、PAC 脚本，或 HTTPS_PROXY / HTTP_PROXY 环境变量",
+                );
 
                 if let Some(catalog) = &self.plugin_catalog {
                     ui.add_space(4.0);
@@ -305,7 +327,10 @@ impl App {
                                         if ui
                                             .add_enabled(
                                                 self.plugin_job.is_none(),
-                                                egui::Button::new(format!("更新 {version}→{}", entry.version)),
+                                                egui::Button::new(format!(
+                                                    "更新 {version}→{}",
+                                                    entry.version
+                                                )),
                                             )
                                             .clicked()
                                         {
