@@ -197,13 +197,27 @@ cargo build --release --target wasm32-wasip1
 
 接口、manifest 格式、JSON UI 节点见 [docs/plugin-design.md](docs/plugin-design.md)。
 
+### 插件发布（CI）
+
+`.github/workflows/plugins.yml` 在 `rust` 分支上、改动 `plugins/**`（或插件 SDK、打包脚本）时自动：
+
+1. 用 `wasm32-wasip1` 编译每个插件；
+2. 打包成 `<id>-<version>.zip`（manifest + wasm + 可选图标），上传到 Release `plugins`；
+3. 生成并提交 `plugins/index.json`，下载地址指向 Release 资产。
+
+应用默认的在线目录就是
+`https://raw.githubusercontent.com/muyiluop/serial_net_tool/rust/plugins/index.json`。
+发新版本只要改 `plugins/<id>/manifest.json` 里的 `version` 再推送即可。
+
+本地预演：`python tools/ci/package_plugins.py`（产物在 `dist-plugins/`，index 写入 `plugins/index.json`）。
+
 ## 测试
 
 ```bash
 cargo test
 ```
 
-- 40 个单元测试：CRC 参考向量（CRC-16/MODBUS 0x4B37、CRC-32 0xCBF43926 等）、
+- 43 个单元测试：CRC 参考向量（CRC-16/MODBUS 0x4B37、CRC-32 0xCBF43926 等）、
   校验和、字节序、Modbus RTU/TCP 帧、粘包重组、日志导出、自动回复、配置/记录持久化。
 - 6 个集成测试：真实 UDP 收发、UDP 固定端口接收、TCP 服务端多客户端与定向发送、
   TCP 客户端回环、连接失败上报、分隔符拆包。

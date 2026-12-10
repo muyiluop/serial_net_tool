@@ -9,3 +9,6 @@
 # 编辑器
 .idea/
 .vscode/
+
+# 插件打包产物（CI 生成，不入库）
+/dist-plugins/

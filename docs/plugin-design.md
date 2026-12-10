@@ -380,7 +380,6 @@ cargo build --release --target wasm32-wasip1
 ## 9. 安装与更新
 
 - 目录索引 `index.json`（GitHub Releases / 内网静态文件 / 任意 HTTP）：
-
 ```json
 {
   "schema": 1, "api": 1,
@@ -399,6 +398,11 @@ cargo build --release --target wasm32-wasip1
   成功后替换旧实例；
 - 卸载：drop 实例 → 删目录，同样不需要重启；
 - 可选签名：manifest 带 ed25519 签名，宿主内置公钥校验官方插件。
+
+**仓库里的自动发布**：`.github/workflows/plugins.yml` 在 `rust` 分支改动 `plugins/**` 时，
+编译各插件并打包 zip 上传到 Release（tag `plugins`），再生成并提交 `plugins/index.json`
+（下载地址指向 Release 资产）。应用默认目录地址就是该分支上的 `plugins/index.json`，
+发版只需改 `plugins/<id>/manifest.json` 的 `version`。
 
 ## 10. 安全
 

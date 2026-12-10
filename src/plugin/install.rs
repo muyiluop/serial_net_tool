@@ -7,7 +7,7 @@ use snp_plugin_abi::{Catalog, Manifest};
 
 /// 在线目录地址（可在插件管理里修改，保存在 config 的 `plugin_catalog_url`）。
 pub const DEFAULT_CATALOG_URL: &str =
-    "https://raw.githubusercontent.com/attach/serial-net-tool-plugins/main/index.json";
+    "https://raw.githubusercontent.com/muyiluop/serial_net_tool/rust/plugins/index.json";
 
 pub fn fetch_catalog(url: &str) -> Result<Catalog, String> {
     let agent = ureq::Agent::config_builder()
@@ -120,6 +120,84 @@ pub fn data_dir(root: &Path, id: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    /// 起一个只响应一次的最小 HTTP 服务，返回端口。
+    fn serve_once(body: Vec<u8>) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+            }
+            let mut stream = reader.into_inner();
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(header.as_bytes()).unwrap();
+            stream.write_all(&body).unwrap();
+        });
+        port
+    }
+
+    #[test]
+    fn fetch_catalog_over_http() {
+        let body = br#"{"schema":1,"api":1,"plugins":[{"id":"demo","version":"0.1.0","api":1,"name_zh":"Demo","download":"http://127.0.0.1/x.zip"}]}"#.to_vec();
+        let port = serve_once(body);
+        let catalog = fetch_catalog(&format!("http://127.0.0.1:{port}/index.json")).unwrap();
+        assert_eq!(catalog.plugins.len(), 1);
+        assert_eq!(catalog.plugins[0].id, "demo");
+    }
+
+    #[test]
+    fn install_from_http_catalog_entry() {
+        // 先造一个 zip
+        let root = std::env::temp_dir().join(format!("snp_http_install_{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let zip_path = root.join("pkg.zip");
+        {
+            let file = std::fs::File::create(&zip_path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let options: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default();
+            zip.start_file("manifest.json", options).unwrap();
+            zip.write_all(
+                br#"{"schema":1,"id":"demo","version":"0.1.0","api":1,"name_zh":"Demo","wasm":"plugin.wasm"}"#,
+            )
+            .unwrap();
+            zip.start_file("plugin.wasm", options).unwrap();
+            zip.write_all(b"\0asm").unwrap();
+            zip.finish().unwrap();
+        }
+        let bytes = std::fs::read(&zip_path).unwrap();
+        let port = serve_once(bytes.clone());
+        let entry = snp_plugin_abi::CatalogEntry {
+            id: "demo".into(),
+            version: "0.1.0".into(),
+            api: 1,
+            name_zh: "Demo".into(),
+            name_en: "Demo".into(),
+            description_zh: String::new(),
+            description_en: String::new(),
+            download: format!("http://127.0.0.1:{port}/demo.zip"),
+            sha256: Some(crate::plugin::runtime::sha256_hex(&bytes)),
+            size: bytes.len() as u64,
+            updated: String::new(),
+        };
+        let install_root = root.join("plugins");
+        let manifest = install_catalog_entry(&entry, &install_root).unwrap();
+        assert_eq!(manifest.id, "demo");
+        assert!(install_root.join("demo/plugin.wasm").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn zip_zip_and_install() {

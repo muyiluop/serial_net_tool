@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "modbus_sim",
+  "name_zh": "Modbus 从站模拟器",
+  "name_en": "Modbus Slave Simulator",
+  "version": "0.1.0",
+  "api": 1,
+  "description_zh": "绑定串口/TCP 会话，按寄存器表应答 Modbus RTU / MBAP 请求",
+  "description_en": "Modbus RTU/TCP slave simulator bound to a session",
+  "authors": [
+    "muyiluop"
+  ],
+  "wasm": "plugin.wasm",
+  "permissions": [
+    "session.read",
+    "session.write"
+  ]
+}

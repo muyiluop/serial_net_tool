@@ -783,6 +783,29 @@ mod tests {
         );
     }
 
+    /// `tools/ci/package_plugins.py` 打出来的 zip 能被安装并加载。
+    #[test]
+    fn packaged_zip_loads() {
+        let zip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("dist-plugins/modbus_sim-0.1.0.zip");
+        if !zip.exists() {
+            eprintln!("skip: {} 不存在（先运行 tools/ci/package_plugins.py）", zip.display());
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("snp_pkg_{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let bytes = std::fs::read(&zip).unwrap();
+        let manifest = crate::plugin::install::install_zip(&bytes, &root).unwrap();
+        assert_eq!(manifest.id, "modbus_sim");
+        assert_eq!(manifest.api, snp_plugin_abi::ABI_VERSION);
+
+        let mut manager = PluginManager::new(root.clone());
+        manager.reload(&[]);
+        assert!(manager.plugins[0].enabled, "{:?}", manager.plugins[0].error);
+        assert_eq!(manager.protocols().len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn crc16(data: &[u8]) -> u16 {
         let mut crc: u16 = 0xFFFF;
         for &b in data {
