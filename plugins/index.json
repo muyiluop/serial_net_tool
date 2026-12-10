@@ -11,8 +11,8 @@
       "description_zh": "绑定串口/TCP 会话，按寄存器表应答 Modbus RTU / MBAP 请求",
       "description_en": "Modbus RTU/TCP slave simulator bound to a session",
       "download": "https://github.com/muyiluop/serial_net_tool/releases/download/plugins/modbus_sim-0.1.0.zip",
-      "sha256": "1da9073467603579404faa7a6387a9f2f3f97c5f15a804c2c2137314893c7724",
-      "size": 82656,
+      "sha256": "2b04c7c53c28986ee8b9ea8f607dc8c69c2e987b0223514e45547528d96a2332",
+      "size": 83738,
       "updated": ""
     }
   ]
