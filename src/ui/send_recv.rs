@@ -147,8 +147,32 @@ fn log_toolbar(
             },
         );
 
-        // 右侧：搜索框贴右，翻页与统计在它左边
+        // 右侧：搜索框 + 命中计数 + 上下翻（参考 VS Code 查找条：箭头只是图标，不做按钮）
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // RTL：先加的靠最右，所以视觉顺序是 [搜索框][3/7][↑][↓]
+            if link_icon(
+                ui,
+                palette,
+                icons::chevron_down,
+                tr(lang, "log_search_next"),
+            )
+            .clicked()
+            {
+                search_step(s, true);
+            }
+            if link_icon(ui, palette, icons::chevron_up, tr(lang, "log_search_prev")).clicked() {
+                search_step(s, false);
+            }
+            if !s.search.is_empty() {
+                // 1 基显示（0/1 这种看着像"没命中"）
+                let total = s.search_hits.len();
+                let text = if total == 0 {
+                    "0/0".to_owned()
+                } else {
+                    format!("{}/{}", s.search_cursor.min(total - 1) + 1, total)
+                };
+                dim_label(ui, &text);
+            }
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut s.search)
                     .hint_text(tr(lang, "log_search"))
@@ -157,36 +181,6 @@ fn log_toolbar(
             );
             if edit.changed() {
                 s.refresh_search();
-            }
-            if ui
-                .add(
-                    egui::Button::image(icons::chevron_down(palette.icon(), 12.0))
-                        .min_size(egui::vec2(22.0, 22.0)),
-                )
-                .on_hover_text(tr(lang, "log_search_next"))
-                .clicked()
-            {
-                search_step(s, true);
-            }
-            if ui
-                .add(
-                    egui::Button::image(icons::chevron_up(palette.icon(), 12.0))
-                        .min_size(egui::vec2(22.0, 22.0)),
-                )
-                .on_hover_text(tr(lang, "log_search_prev"))
-                .clicked()
-            {
-                search_step(s, false);
-            }
-            if !s.search.is_empty() {
-                dim_label(
-                    ui,
-                    &format!(
-                        "{}/{}",
-                        s.search_cursor.min(s.search_hits.len()),
-                        s.search_hits.len()
-                    ),
-                );
             }
             if wide {
                 ui.separator();
@@ -210,6 +204,29 @@ fn log_toolbar(
             }
         });
     });
+}
+
+/// 无边框的小图标按钮：和搜索框同高，悬停才提亮，不抢视觉。
+fn link_icon(
+    ui: &mut Ui,
+    palette: &Palette,
+    icon: fn(egui::Color32, f32) -> egui::Image<'static>,
+    tip: &str,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::click());
+    let color = if response.hovered() {
+        palette.text
+    } else {
+        palette.text_dim
+    };
+    icon(color, 13.0).paint_at(
+        ui,
+        egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(13.0)),
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.on_hover_text(tip)
 }
 
 fn search_id(session_id: &str) -> egui::Id {
