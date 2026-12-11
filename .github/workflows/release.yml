@@ -61,6 +61,9 @@ jobs:
         with:
           key: release-windows
 
+      - name: 测试
+        run: cargo test --locked --all-targets
+
       - name: 构建
         run: cargo build --release --locked
 
