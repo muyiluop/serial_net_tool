@@ -232,6 +232,13 @@ impl App {
                     }
                 }
                 PluginOut::Log { message, .. } => self.set_status(message),
+                PluginOut::FillSend { text } => {
+                    if let Some(idx) = self.selected
+                        && let Some(s) = self.sessions.get_mut(idx)
+                    {
+                        s.send_text = text;
+                    }
+                }
                 PluginOut::SaveConfig {
                     plugin,
                     protocol,

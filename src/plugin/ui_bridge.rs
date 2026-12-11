@@ -149,6 +149,37 @@ pub fn render(ui: &mut egui::Ui, palette: &Palette, tree: &Value, events: &mut V
         }
         "table" => table(ui, palette, tree, events),
         "tabs" => tabs(ui, palette, tree, events),
+        "text_area" => {
+            let id = tree.get("id").and_then(|v| v.as_str()).unwrap_or("area");
+            let mut text = tree
+                .get("value")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_owned();
+            let rows = tree.get("rows").and_then(|v| v.as_u64()).unwrap_or(3) as usize;
+            let read_only = tree
+                .get("readonly")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let mono = tree.get("mono").and_then(|v| v.as_bool()).unwrap_or(true);
+            let mut edit = egui::TextEdit::multiline(&mut text)
+                .desired_rows(rows)
+                .desired_width(f32::INFINITY);
+            if mono {
+                edit = edit.font(egui::TextStyle::Monospace);
+            }
+            if read_only {
+                edit = edit.interactive(false);
+            }
+            let changed = ui.push_id(id, |ui| ui.add(edit).changed()).inner;
+            if changed {
+                events.push(UiEvent {
+                    id: id.to_owned(),
+                    kind: "text".into(),
+                    value: Some(Value::from(text)),
+                });
+            }
+        }
         _ => {
             ui.label(RichText::new(format!("[未知控件 {kind}]")).color(palette.err));
         }

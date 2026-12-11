@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "hexlab",
+  "name_zh": "Hex 字节工具",
+  "name_en": "Hex Lab",
+  "version": "0.1.0",
+  "api": 1,
+  "description_zh": "一个插件提供两个工具：字节反转 / 字节序交换 / 位反转，以及 Base64、URL、JSON 编解码",
+  "description_en": "One plugin, two tools: byte reverse and text codecs",
+  "authors": [
+    "muyiluop"
+  ],
+  "wasm": "plugin.wasm",
+  "permissions": [
+    "tool"
+  ]
+}

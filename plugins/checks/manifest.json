@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "checks",
+  "name_zh": "校验工具",
+  "name_en": "Checksum Tools",
+  "version": "0.1.0",
+  "api": 1,
+  "description_zh": "一个插件提供两个工具：CRC 计算、常用校验和（SUM8/SUM16/XOR/LRC）",
+  "description_en": "One plugin, two tools: CRC and common checksums",
+  "authors": [
+    "muyiluop"
+  ],
+  "wasm": "plugin.wasm",
+  "permissions": [
+    "tool"
+  ]
+}

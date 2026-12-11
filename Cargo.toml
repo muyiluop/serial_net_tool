@@ -8,7 +8,7 @@ license = "MIT"
 readme = "README.md"
 
 [workspace]
-members = [".", "crates/snp-plugin-abi", "crates/snp-plugin-sdk", "plugins/modbus_sim"]
+members = [".", "crates/snp-plugin-abi", "crates/snp-plugin-sdk", "plugins/modbus_sim", "plugins/checks", "plugins/hexlab"]
 default-members = ["."]
 resolver = "2"
 
@@ -43,3 +43,4 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
+

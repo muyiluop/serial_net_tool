@@ -1,0 +1,14 @@
+[package]
+name = "checks"
+version = "0.1.0"
+edition = "2024"
+description = "CRC 与校验和工具集（serial_net_tool 工具类插件示例）"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+snp-plugin-sdk = { path = "../../crates/snp-plugin-sdk" }
+snp-plugin-abi = { path = "../../crates/snp-plugin-abi" }
+serde_json = "1.0"

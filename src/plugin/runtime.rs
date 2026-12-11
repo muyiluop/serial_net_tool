@@ -8,7 +8,7 @@ use wasmtime::{
     StoreLimitsBuilder, Val,
 };
 
-use snp_plugin_abi::{Manifest, ProtocolInfo, Registration};
+use snp_plugin_abi::{Manifest, ProtocolInfo, Registration, ToolInfo};
 
 const FUEL_PER_CALL: u64 = 50_000_000;
 const MAX_MEMORY: usize = 64 << 20;
@@ -30,6 +30,10 @@ pub enum PluginOut {
         protocol: String,
         session: u64,
         json: String,
+    },
+    /// 工具类插件：把文本填进当前会话的发送区。
+    FillSend {
+        text: String,
     },
 }
 
@@ -242,6 +246,12 @@ impl PluginManager {
             .position(|p| p.id == protocol)
     }
 
+    fn tool_index(&self, plugin: &str, tool: &str) -> Option<usize> {
+        let idx = self.find(plugin)?;
+        let rt = self.plugins[idx].runtime.as_ref()?;
+        rt.registration.tools.iter().position(|t| t.id == tool)
+    }
+
     fn with_runtime<T>(
         &mut self,
         plugin: &str,
@@ -270,6 +280,19 @@ impl PluginManager {
             if let Some(rt) = &plugin.runtime {
                 for proto in &rt.registration.protocols {
                     out.push((plugin.manifest.id.as_str(), proto));
+                }
+            }
+        }
+        out
+    }
+
+    /// 列出所有可用的工具（插件 id + 工具信息）。
+    pub fn tools(&self) -> Vec<(&str, &ToolInfo)> {
+        let mut out = Vec::new();
+        for plugin in &self.plugins {
+            if let Some(rt) = &plugin.runtime {
+                for tool in &rt.registration.tools {
+                    out.push((plugin.manifest.id.as_str(), tool));
                 }
             }
         }
@@ -433,6 +456,54 @@ impl PluginManager {
         });
     }
 
+    /// 工具类插件的界面：`ctx` 是宿主给插件的小上下文（语言、当前会话）。
+    pub fn tool_ui(&mut self, plugin: &str, tool: &str, ctx: &Value) -> Option<Value> {
+        let idx = self.tool_index(plugin, tool)? as u32;
+        let ctx = ctx.to_string();
+        self.with_runtime(plugin, |rt| {
+            rt.store.data_mut().current = Some((plugin.to_owned(), tool.to_owned()));
+            let ptr = rt.write(ctx.as_bytes())?;
+            let out = rt.call(
+                snp_plugin_abi::export::TOOL_UI,
+                &[
+                    Val::I32(idx as i32),
+                    Val::I32(ptr as i32),
+                    Val::I32(ctx.len() as i32),
+                ],
+            )?;
+            rt.free(ptr, ctx.len() as u32);
+            rt.take_json(out.first().unwrap_or(&Val::I32(0)))
+        })
+        .ok()
+    }
+
+    /// 把工具界面上的交互回传给插件。
+    pub fn tool_event(&mut self, plugin: &str, tool: &str, ctx: &Value, event: &Value) {
+        let Some(idx) = self.tool_index(plugin, tool) else {
+            return;
+        };
+        let ctx = ctx.to_string();
+        let json = event.to_string();
+        let _ = self.with_runtime(plugin, |rt| {
+            rt.store.data_mut().current = Some((plugin.to_owned(), tool.to_owned()));
+            let ctx_ptr = rt.write(ctx.as_bytes())?;
+            let ptr = rt.write(json.as_bytes())?;
+            let res = rt.call(
+                snp_plugin_abi::export::TOOL_EVENT,
+                &[
+                    Val::I32(idx as i32),
+                    Val::I32(ctx_ptr as i32),
+                    Val::I32(ctx.len() as i32),
+                    Val::I32(ptr as i32),
+                    Val::I32(json.len() as i32),
+                ],
+            );
+            rt.free(ctx_ptr, ctx.len() as u32);
+            rt.free(ptr, json.len() as u32);
+            res.map(|_| ())
+        });
+    }
+
     /// 取出插件在一次调用中产生的动作。
     pub fn take_out(&mut self) -> Vec<PluginOut> {
         let mut out = Vec::new();
@@ -550,6 +621,18 @@ fn build_linker(engine: &Engine) -> Result<Linker<HostState>, String> {
         .map_err(|e| e.to_string())?;
     linker
         .func_wrap("snp", "repaint", |_: Caller<'_, HostState>| {})
+        .map_err(|e| e.to_string())?;
+    linker
+        .func_wrap(
+            "snp",
+            "fill_send",
+            |mut caller: Caller<'_, HostState>, ptr: u32, len: u32| {
+                let bytes = mem_read(&mut caller, ptr, len);
+                caller.data_mut().out.push(PluginOut::FillSend {
+                    text: String::from_utf8_lossy(&bytes).into_owned(),
+                });
+            },
+        )
         .map_err(|e| e.to_string())?;
     linker
         .func_wrap("snp", "now_ms", |_: Caller<'_, HostState>| -> i64 {
@@ -963,6 +1046,60 @@ mod tests {
             .and_then(|v| v.as_array())
             .unwrap();
         assert_eq!(hold_rows.len(), 100);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 工具类插件：注册工具 → 渲染界面 → 点按钮填发送区。
+    #[test]
+    fn tool_plugin_end_to_end() {
+        let wasm = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/wasm32-wasip1/release/checks.wasm");
+        if !wasm.exists() {
+            eprintln!("skip: {} 不存在", wasm.display());
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("snp_tool_test_{}", std::process::id()));
+        let plugin_dir = dir.join("checks");
+        std::fs::create_dir_all(&plugin_dir).unwrap();
+        std::fs::copy(&wasm, plugin_dir.join("plugin.wasm")).unwrap();
+        std::fs::write(
+            plugin_dir.join("manifest.json"),
+            r#"{"schema":1,"id":"checks","version":"0.1.0","api":1,"name_zh":"校验工具","name_en":"Checks","wasm":"plugin.wasm"}"#,
+        )
+        .unwrap();
+
+        let mut manager = PluginManager::new(dir.clone());
+        manager.reload(&[]);
+        assert_eq!(manager.plugins.len(), 1, "{:?}", manager.plugins[0].error);
+        let tools = manager.tools();
+        assert_eq!(tools.len(), 2, "一个插件可以注册多个工具");
+        assert!(tools.iter().any(|(p, t)| *p == "checks" && t.id == "crc"));
+        assert!(
+            tools
+                .iter()
+                .any(|(p, t)| *p == "checks" && t.id == "checksum")
+        );
+
+        let ctx = serde_json::json!({"lang": "zh", "session": serde_json::Value::Null});
+        let ui = manager.tool_ui("checks", "crc", &ctx).unwrap();
+        let text = ui.to_string();
+        assert!(text.contains("CRC-16/MODBUS"), "下拉里应有 CRC 预设");
+        assert!(text.contains("text_area"), "输入框应是多行文本");
+
+        // 空输入时 CRC-16/MODBUS = FFFF，点「填入发送区」
+        manager.tool_event(
+            "checks",
+            "crc",
+            &ctx,
+            &serde_json::json!({"id": "fill", "kind": "click"}),
+        );
+        let out = manager.take_out();
+        let filled = out.iter().find_map(|o| match o {
+            PluginOut::FillSend { text } => Some(text.clone()),
+            _ => None,
+        });
+        assert_eq!(filled.as_deref(), Some("FFFF"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

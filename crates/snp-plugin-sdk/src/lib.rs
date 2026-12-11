@@ -23,6 +23,8 @@ unsafe extern "C" {
     fn host_now_ms() -> u64;
     #[link_name = "save_config"]
     fn host_save_config(session: u64, ptr: u32, len: u32);
+    #[link_name = "fill_send"]
+    fn host_fill_send(ptr: u32, len: u32);
 }
 
 /// 宿主提供的函数。
@@ -57,6 +59,11 @@ pub mod host {
     /// 请求界面重绘。
     pub fn repaint() {
         unsafe { super::host_repaint() }
+    }
+
+    /// 把文本填进当前会话的发送区（工具类插件常用）。
+    pub fn fill_send(text: &str) {
+        unsafe { super::host_fill_send(text.as_ptr() as u32, text.len() as u32) }
     }
 
     /// 宿主单调时钟（毫秒）。

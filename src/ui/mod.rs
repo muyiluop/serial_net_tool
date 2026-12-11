@@ -956,6 +956,18 @@ impl App {
                         )
                     })
                     .unwrap_or((String::new(), DataMode::Ascii));
+                let session_ctx = self
+                    .selected_index()
+                    .map(|idx| {
+                        let s = &self.sessions[idx];
+                        serde_json::json!({
+                            "id": s.session.id,
+                            "name": s.session.name,
+                            "kind": s.session.kind.code(),
+                            "connected": s.channel.is_some(),
+                        })
+                    })
+                    .unwrap_or(serde_json::Value::Null);
                 let tool_actions = tools_panel::show(
                     ui,
                     lang,
@@ -965,6 +977,8 @@ impl App {
                     &mut self.autoreply,
                     &self.encoding,
                     (&send_text, send_mode),
+                    &mut self.plugins,
+                    session_ctx,
                 );
                 for action in tool_actions {
                     match action {

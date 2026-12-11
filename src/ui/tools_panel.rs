@@ -1,17 +1,18 @@
-//! 右侧工具面板（对应 Python 版 ui/tools_panel.py + 内置示例插件）：
-//! CRC / 校验和 / 进制转换 / Hex 转文件 / 自动回复 / 报文记录 /
-//! Modbus 报文构造与解析 / 字节反转 / 编解码工具。
+//! 右侧工具面板：内置工具 + 插件注册的工具（在同一个下拉里，不分组）。
+//!
+//! 内置：进制转换 / Hex 转文件 / 自动回复 / 报文记录 / Modbus 报文构造与解析。
+//! CRC、校验和、字节反转、编解码已迁到示例插件（checks / hexlab）。
 
-use base64::Engine;
 use egui::{RichText, Ui};
-use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
 use crate::autoreply::{AutoReplyEngine, MATCH_TYPES, ReplyRule};
 use crate::config::Config;
 use crate::i18n::{Lang, tr};
+use crate::plugin::PluginManager;
+use crate::plugin::runtime::PluginOut;
 use crate::records::PacketRecord;
 use crate::theme::Palette;
-use crate::tools::{check, conv, crc, modbus};
+use crate::tools::{conv, modbus};
 use crate::util;
 
 use super::state::DataMode;
@@ -19,89 +20,51 @@ use super::widgets::{dim_label, primary_button};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ToolPage {
-    Crc,
-    Checksum,
     Convert,
     HexFile,
     AutoReply,
     Records,
     ModbusBuild,
     ModbusDecode,
-    Reverse,
-    Codec,
 }
 
 impl ToolPage {
-    const ALL: [ToolPage; 10] = [
-        ToolPage::Crc,
-        ToolPage::Checksum,
+    const ALL: [ToolPage; 6] = [
         ToolPage::Convert,
         ToolPage::HexFile,
         ToolPage::AutoReply,
         ToolPage::Records,
         ToolPage::ModbusBuild,
         ToolPage::ModbusDecode,
-        ToolPage::Reverse,
-        ToolPage::Codec,
     ];
 
     pub fn label(self, lang: Lang) -> String {
         match self {
-            ToolPage::Crc => tr(lang, "crc").to_owned(),
-            ToolPage::Checksum => tr(lang, "checksum").to_owned(),
             ToolPage::Convert => tr(lang, "convert").to_owned(),
             ToolPage::HexFile => tr(lang, "hex_to_file").to_owned(),
             ToolPage::AutoReply => tr(lang, "auto_reply").to_owned(),
             ToolPage::Records => tr(lang, "packet_records").to_owned(),
             ToolPage::ModbusBuild => tr(lang, "modbus_frame").to_owned(),
             ToolPage::ModbusDecode => tr(lang, "modbus_decode").to_owned(),
-            ToolPage::Reverse => tr(lang, "reverse_tool").to_owned(),
-            ToolPage::Codec => tr(lang, "codec_tool").to_owned(),
         }
     }
+}
 
-    /// 插件 id（用于启用/禁用持久化）。
-    pub fn plugin_id(self) -> Option<&'static str> {
+/// 工具下拉里的一项：内置工具或插件注册的工具。
+#[derive(Clone, PartialEq, Eq)]
+pub enum ToolSel {
+    Builtin(ToolPage),
+    Plugin { plugin: String, tool: String },
+}
+
+impl ToolSel {
+    /// 插件信息拿不到时的兜底名字。
+    fn fallback_label(&self, lang: Lang) -> String {
         match self {
-            ToolPage::Reverse => Some("reverse"),
-            ToolPage::Codec => Some("codec_tool"),
-            _ => None,
+            ToolSel::Builtin(page) => page.label(lang),
+            ToolSel::Plugin { plugin, tool } => format!("{plugin}/{tool}"),
         }
     }
-}
-
-pub struct CrcState {
-    pub algo: String,
-    pub input: String,
-    pub hex_mode: bool,
-    pub width: u32,
-    pub poly: String,
-    pub init: String,
-    pub xorout: String,
-    pub refin: bool,
-    pub refout: bool,
-}
-
-impl Default for CrcState {
-    fn default() -> Self {
-        Self {
-            algo: "CRC-16/MODBUS".into(),
-            input: String::new(),
-            hex_mode: true,
-            width: 16,
-            poly: "0x8005".into(),
-            init: "0xFFFF".into(),
-            xorout: "0x0000".into(),
-            refin: true,
-            refout: true,
-        }
-    }
-}
-
-#[derive(Default)]
-pub struct ChecksumState {
-    pub input: String,
-    pub hex_mode: bool,
 }
 
 pub struct ConvertState {
@@ -212,56 +175,28 @@ pub struct ModbusDecodeState {
     pub output: String,
 }
 
-pub struct ReverseState {
-    pub input: String,
-    pub output: String,
-}
-
-impl Default for ReverseState {
-    fn default() -> Self {
-        Self {
-            input: "01 02 03 04".into(),
-            output: String::new(),
-        }
-    }
-}
-
-#[derive(Default)]
-pub struct CodecState {
-    pub input: String,
-    pub output: String,
-}
-
 pub struct ToolsState {
-    pub page: ToolPage,
+    pub page: ToolSel,
     pub disabled: Vec<String>,
-    pub crc: CrcState,
-    pub checksum: ChecksumState,
     pub convert: ConvertState,
     pub hexfile: HexFileState,
     pub autoreply: AutoReplyState,
     pub records: RecordsState,
     pub modbus: ModbusState,
     pub modbus_decode: ModbusDecodeState,
-    pub reverse: ReverseState,
-    pub codec: CodecState,
 }
 
 impl Default for ToolsState {
     fn default() -> Self {
         Self {
-            page: ToolPage::Crc,
+            page: ToolSel::Builtin(ToolPage::Convert),
             disabled: Vec::new(),
-            crc: CrcState::default(),
-            checksum: ChecksumState::default(),
             convert: ConvertState::default(),
             hexfile: HexFileState::default(),
             autoreply: AutoReplyState::default(),
             records: RecordsState::default(),
             modbus: ModbusState::default(),
             modbus_decode: ModbusDecodeState::default(),
-            reverse: ReverseState::default(),
-            codec: CodecState::default(),
         }
     }
 }
@@ -297,6 +232,8 @@ pub enum ToolAction {
 }
 
 /// 渲染工具面板；`current_send` 为当前会话发送区内容与模式。
+///
+/// 插件工具与内置工具在同一个下拉里，不做分组。
 #[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut Ui,
@@ -307,6 +244,8 @@ pub fn show(
     engine: &mut AutoReplyEngine,
     encoding: &str,
     current_send: (&str, DataMode),
+    plugins: &mut PluginManager,
+    session_ctx: serde_json::Value,
 ) -> Vec<ToolAction> {
     let mut actions = Vec::new();
     if tools.records.dirty {
@@ -314,20 +253,48 @@ pub fn show(
         tools.records.dirty = false;
     }
 
+    // 下拉项：内置 + 插件注册的工具（按插件顺序）
+    let plugin_tools: Vec<(ToolSel, String)> = plugins
+        .tools()
+        .into_iter()
+        .filter(|(plugin, _)| !tools.disabled.iter().any(|d| d == plugin))
+        .map(|(plugin, info)| {
+            (
+                ToolSel::Plugin {
+                    plugin: plugin.to_owned(),
+                    tool: info.id.clone(),
+                },
+                info.name(lang == Lang::Zh).to_owned(),
+            )
+        })
+        .collect();
+    let mut entries: Vec<(ToolSel, String)> = ToolPage::ALL
+        .iter()
+        .map(|p| (ToolSel::Builtin(*p), p.label(lang)))
+        .collect();
+    entries.extend(plugin_tools);
+
+    // 选中的工具被卸载/禁用时回落到第一个
+    if !entries.iter().any(|(k, _)| *k == tools.page) {
+        tools.page = entries[0].0.clone();
+    }
+    let selected_label = entries
+        .iter()
+        .find(|(k, _)| *k == tools.page)
+        .map(|(_, label)| label.clone())
+        .unwrap_or_else(|| tools.page.fallback_label(lang));
+
     ui.horizontal(|ui| {
-        let mut page = tools.page;
         egui::ComboBox::from_id_salt("tool_selector")
-            .width(ui.available_width())
-            .selected_text(page.label(lang))
+            .width(210.0)
+            .selected_text(selected_label.clone())
             .show_ui(ui, |ui| {
-                for p in ToolPage::ALL {
-                    if let Some(id) = p.plugin_id()
-                        && tools.disabled.iter().any(|d| d == id)
+                for (key, label) in &entries {
+                    if ui
+                        .selectable_value(&mut tools.page, key.clone(), label)
+                        .clicked()
                     {
-                        continue;
-                    }
-                    if ui.selectable_value(&mut page, p, p.label(lang)).clicked() {
-                        tools.page = p;
+                        tools.page = key.clone();
                     }
                 }
             });
@@ -337,35 +304,45 @@ pub fn show(
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            match tools.page {
-                ToolPage::Crc => crc_page(ui, lang, palette, &mut tools.crc, encoding),
-                ToolPage::Checksum => {
-                    checksum_page(ui, lang, palette, &mut tools.checksum, encoding)
+            match &tools.page {
+                ToolSel::Builtin(page) => match page {
+                    ToolPage::Convert => {
+                        convert_page(ui, lang, palette, &mut tools.convert, encoding)
+                    }
+                    ToolPage::HexFile => {
+                        hexfile_page(ui, lang, palette, &mut tools.hexfile, &mut actions)
+                    }
+                    ToolPage::AutoReply => {
+                        autoreply_page(ui, lang, palette, &mut tools.autoreply, config, engine)
+                    }
+                    ToolPage::Records => records_page(
+                        ui,
+                        lang,
+                        palette,
+                        &mut tools.records,
+                        config,
+                        current_send,
+                        &mut actions,
+                    ),
+                    ToolPage::ModbusBuild => {
+                        modbus_build_page(ui, lang, palette, &mut tools.modbus, &mut actions)
+                    }
+                    ToolPage::ModbusDecode => {
+                        modbus_decode_page(ui, lang, palette, &mut tools.modbus_decode)
+                    }
+                },
+                ToolSel::Plugin { plugin, tool } => {
+                    plugin_tool_page(
+                        ui,
+                        lang,
+                        palette,
+                        plugins,
+                        plugin,
+                        tool,
+                        &session_ctx,
+                        &mut actions,
+                    );
                 }
-                ToolPage::Convert => convert_page(ui, lang, palette, &mut tools.convert, encoding),
-                ToolPage::HexFile => {
-                    hexfile_page(ui, lang, palette, &mut tools.hexfile, &mut actions)
-                }
-                ToolPage::AutoReply => {
-                    autoreply_page(ui, lang, palette, &mut tools.autoreply, config, engine)
-                }
-                ToolPage::Records => records_page(
-                    ui,
-                    lang,
-                    palette,
-                    &mut tools.records,
-                    config,
-                    current_send,
-                    &mut actions,
-                ),
-                ToolPage::ModbusBuild => {
-                    modbus_build_page(ui, lang, palette, &mut tools.modbus, &mut actions)
-                }
-                ToolPage::ModbusDecode => {
-                    modbus_decode_page(ui, lang, palette, &mut tools.modbus_decode)
-                }
-                ToolPage::Reverse => reverse_page(ui, lang, palette, &mut tools.reverse),
-                ToolPage::Codec => codec_page(ui, lang, palette, &mut tools.codec),
             }
             ui.add_space(12.0);
         });
@@ -375,187 +352,40 @@ pub fn show(
     actions
 }
 
-// ==================== CRC ====================
-
-fn crc_page(ui: &mut Ui, lang: Lang, palette: &Palette, state: &mut CrcState, encoding: &str) {
-    ui.horizontal_wrapped(|ui| {
-        dim_label(ui, tr(lang, "mode"));
-        ui.selectable_value(&mut state.hex_mode, false, "ASCII");
-        ui.selectable_value(&mut state.hex_mode, true, "HEX");
-    });
-    ui.add_space(2.0);
-
-    let mut names: Vec<String> = crc::preset_names()
-        .iter()
-        .map(|s| (*s).to_owned())
-        .collect();
-    names.push(tr(lang, "crc_custom").to_owned());
-    let is_custom = state.algo == tr(lang, "crc_custom");
-    egui::ComboBox::from_id_salt("crc_algo")
-        .width(ui.available_width())
-        .selected_text(state.algo.clone())
-        .show_ui(ui, |ui| {
-            for name in &names {
-                ui.selectable_value(&mut state.algo, name.clone(), name);
-            }
-        });
-    if is_custom {
-        ui.add_space(4.0);
-        egui::Frame::new()
-            .fill(palette.panel_alt)
-            .corner_radius(egui::CornerRadius::same(4))
-            .inner_margin(egui::Margin::same(8))
-            .show(ui, |ui| {
-                ui.label(
-                    RichText::new(tr(lang, "crc_custom_params"))
-                        .size(11.5)
-                        .strong(),
-                );
-                egui::Grid::new("crc_custom_grid")
-                    .num_columns(2)
-                    .spacing([8.0, 4.0])
-                    .show(ui, |ui| {
-                        ui.label(tr(lang, "crc_width"));
-                        let mut width_text = state.width.to_string();
-                        egui::ComboBox::from_id_salt("crc_width")
-                            .width(90.0)
-                            .selected_text(width_text.clone())
-                            .show_ui(ui, |ui| {
-                                for w in [8u32, 16, 32] {
-                                    ui.selectable_value(
-                                        &mut width_text,
-                                        w.to_string(),
-                                        w.to_string(),
-                                    );
-                                }
-                            });
-                        if let Ok(w) = width_text.parse() {
-                            state.width = w;
-                        }
-                        ui.end_row();
-                        ui.label(tr(lang, "crc_poly"));
-                        ui.text_edit_singleline(&mut state.poly);
-                        ui.end_row();
-                        ui.label(tr(lang, "crc_init"));
-                        ui.text_edit_singleline(&mut state.init);
-                        ui.end_row();
-                        ui.label(tr(lang, "crc_xorout"));
-                        ui.text_edit_singleline(&mut state.xorout);
-                        ui.end_row();
-                        ui.checkbox(&mut state.refin, tr(lang, "crc_refin"));
-                        ui.checkbox(&mut state.refout, tr(lang, "crc_refout"));
-                        ui.end_row();
-                    });
-            });
-    }
-
-    ui.add_space(4.0);
-    ui.add_sized(
-        [ui.available_width(), 90.0],
-        egui::TextEdit::multiline(&mut state.input)
-            .font(egui::TextStyle::Monospace)
-            .hint_text(tr(lang, "input_data")),
-    );
-
-    let data = util::text_to_bytes(
-        &state.input,
-        if state.hex_mode { "hex" } else { "ascii" },
-        encoding,
-    );
-    let (value_text, dec_text, bin_text) = match data {
-        Err(e) => (format!("ERR: {e}"), String::new(), String::new()),
-        Ok(data) => {
-            let is_custom = state.algo == tr(lang, "crc_custom");
-            if is_custom {
-                let width = state.width;
-                let poly = util::parse_int(&state.poly).unwrap_or(0) as u32;
-                let init = util::parse_int(&state.init).unwrap_or(0) as u32;
-                let xorout = util::parse_int(&state.xorout).unwrap_or(0) as u32;
-                let value =
-                    crc::crc_custom(&data, width, poly, init, state.refin, state.refout, xorout);
-                (
-                    format!("{:0width$X}", value, width = (width / 4) as usize),
-                    format!("DEC: {value}"),
-                    format!("BIN: {value:b}"),
-                )
-            } else {
-                match crc::crc_hex(&state.algo, &data) {
-                    Ok(hex) => {
-                        let value = crc::crc(&state.algo, &data).unwrap_or(0);
-                        (hex, format!("DEC: {value}"), format!("BIN: {value:b}"))
-                    }
-                    Err(e) => (format!("ERR: {e}"), String::new(), String::new()),
-                }
-            }
-        }
-    };
-
-    ui.add_space(6.0);
-    ui.label(tr(lang, "result"));
-    ui.horizontal(|ui| {
-        let mut text = value_text;
-        ui.add_sized(
-            [ui.available_width(), 22.0],
-            egui::TextEdit::singleline(&mut text)
-                .font(egui::TextStyle::Monospace)
-                .interactive(false),
-        );
-    });
-    dim_label(ui, &dec_text);
-    dim_label(ui, &bin_text);
-}
-
-// ==================== 校验和 ====================
-
-fn checksum_page(
+/// 渲染一个插件工具，并把它的 `fill_send` 之类动作转成面板动作。
+#[allow(clippy::too_many_arguments)]
+fn plugin_tool_page(
     ui: &mut Ui,
     lang: Lang,
     palette: &Palette,
-    state: &mut ChecksumState,
-    encoding: &str,
+    plugins: &mut PluginManager,
+    plugin: &str,
+    tool: &str,
+    session_ctx: &serde_json::Value,
+    actions: &mut Vec<ToolAction>,
 ) {
-    ui.horizontal(|ui| {
-        dim_label(ui, "ASCII");
-        ui.selectable_value(&mut state.hex_mode, false, "ASCII");
-        ui.selectable_value(&mut state.hex_mode, true, "HEX");
-    });
-    ui.add_sized(
-        [ui.available_width(), 90.0],
-        egui::TextEdit::multiline(&mut state.input)
-            .font(egui::TextStyle::Monospace)
-            .hint_text(tr(lang, "input_data")),
-    );
-
-    ui.add_space(6.0);
-    ui.label(tr(lang, "result"));
-    match util::text_to_bytes(
-        &state.input,
-        if state.hex_mode { "hex" } else { "ascii" },
-        encoding,
-    ) {
-        Ok(data) => {
-            let sums = check::all_checksums(&data);
-            let rows = [
-                ("SUM8", sums.sum8, palette.accent),
-                ("SUM16", sums.sum16, palette.accent),
-                ("XOR", sums.xor, palette.info),
-                ("LRC", sums.lrc, palette.warn),
-            ];
-            egui::Grid::new("checksum_grid")
-                .num_columns(2)
-                .spacing([12.0, 6.0])
-                .show(ui, |ui| {
-                    for (i, (name, value, color)) in rows.iter().enumerate() {
-                        ui.label(RichText::new(*name).size(11.0).color(palette.text_dim));
-                        ui.label(RichText::new(value).monospace().color(*color).strong());
-                        if i % 2 == 1 {
-                            ui.end_row();
-                        }
-                    }
-                });
+    let ctx = serde_json::json!({ "lang": lang.code(), "session": session_ctx });
+    let Some(tree) = plugins.tool_ui(plugin, tool, &ctx) else {
+        ui.label(
+            RichText::new("插件工具不可用（插件可能已禁用或加载失败）")
+                .size(11.0)
+                .color(palette.err),
+        );
+        return;
+    };
+    let mut events = Vec::new();
+    crate::plugin::ui_bridge::render(ui, palette, &tree, &mut events);
+    if !events.is_empty() {
+        for event in &events {
+            if let Ok(value) = serde_json::to_value(event) {
+                plugins.tool_event(plugin, tool, &ctx, &value);
+            }
         }
-        Err(e) => {
-            ui.label(RichText::new(format!("ERR: {e}")).color(palette.err));
+        ui.ctx().request_repaint();
+    }
+    for out in plugins.take_out() {
+        if let PluginOut::FillSend { text } = out {
+            actions.push(ToolAction::FillSend(text));
         }
     }
 }
@@ -1385,94 +1215,3 @@ fn decode_frame(text: &str, lang: Lang) -> String {
 }
 
 // ==================== 字节反转 / 编解码 ====================
-
-fn reverse_page(ui: &mut Ui, lang: Lang, palette: &Palette, state: &mut ReverseState) {
-    ui.label(tr(lang, "hex_to_file_input"));
-    ui.text_edit_singleline(&mut state.input);
-    ui.horizontal(|ui| {
-        if ui.button("字节反转").clicked() {
-            state.output = match util::hex_to_bytes(&state.input) {
-                Ok(mut b) => {
-                    b.reverse();
-                    util::hex_upper(&b)
-                }
-                Err(e) => format!("ERR: {e}"),
-            };
-        }
-        if ui.button("16位字节序交换").clicked() {
-            state.output = match util::hex_to_bytes(&state.input) {
-                Ok(b) => util::hex_upper(&conv::swap_endian(&b)),
-                Err(e) => format!("ERR: {e}"),
-            };
-        }
-        if ui.button("位反转").clicked() {
-            state.output = match util::hex_to_bytes(&state.input) {
-                Ok(b) => {
-                    let flipped: Vec<u8> = b.iter().map(|x| x.reverse_bits()).collect();
-                    util::hex_upper(&flipped)
-                }
-                Err(e) => format!("ERR: {e}"),
-            };
-        }
-    });
-    ui.add(
-        egui::TextEdit::multiline(&mut state.output.clone())
-            .font(egui::TextStyle::Monospace)
-            .interactive(false)
-            .desired_width(f32::INFINITY),
-    );
-    dim_label(ui, &state.output);
-    let _ = palette;
-}
-
-fn codec_page(ui: &mut Ui, lang: Lang, palette: &Palette, state: &mut CodecState) {
-    ui.add_sized(
-        [ui.available_width(), 90.0],
-        egui::TextEdit::multiline(&mut state.input).font(egui::TextStyle::Monospace),
-    );
-    ui.horizontal_wrapped(|ui| {
-        if ui.button("Base64 编码").clicked() {
-            state.output = base64::engine::general_purpose::STANDARD.encode(state.input.as_bytes());
-        }
-        if ui.button("Base64 解码").clicked() {
-            state.output =
-                match base64::engine::general_purpose::STANDARD.decode(state.input.trim()) {
-                    Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-                    Err(e) => format!("ERR: {e}"),
-                };
-        }
-        if ui.button("URL 编码").clicked() {
-            state.output = utf8_percent_encode(&state.input, NON_ALPHANUMERIC).to_string();
-        }
-        if ui.button("URL 解码").clicked() {
-            state.output = percent_decode_str(&state.input)
-                .decode_utf8_lossy()
-                .into_owned();
-        }
-        if ui.button("JSON 美化").clicked() {
-            state.output = match serde_json::from_str::<serde_json::Value>(&state.input) {
-                Ok(v) => serde_json::to_string_pretty(&v).unwrap_or_default(),
-                Err(e) => format!("ERR: {e}"),
-            };
-        }
-        if ui.button("JSON 压缩").clicked() {
-            state.output = match serde_json::from_str::<serde_json::Value>(&state.input) {
-                Ok(v) => serde_json::to_string(&v).unwrap_or_default(),
-                Err(e) => format!("ERR: {e}"),
-            };
-        }
-    });
-    dim_label(ui, tr(lang, "description"));
-    egui::Frame::new()
-        .fill(palette.sunken)
-        .corner_radius(egui::CornerRadius::same(3))
-        .inner_margin(egui::Margin::same(6))
-        .show(ui, |ui| {
-            ui.add_sized(
-                [ui.available_width(), 120.0],
-                egui::TextEdit::multiline(&mut state.output)
-                    .font(egui::TextStyle::Monospace)
-                    .interactive(false),
-            );
-        });
-}

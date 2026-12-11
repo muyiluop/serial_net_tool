@@ -15,6 +15,8 @@ pub mod import {
     pub const REPAINT: &str = "repaint";
     pub const NOW_MS: &str = "now_ms";
     pub const SAVE_CONFIG: &str = "save_config";
+    /// 把文本填进当前会话的发送区（工具类插件用）。
+    pub const FILL_SEND: &str = "fill_send";
 }
 
 pub mod export {
@@ -31,6 +33,13 @@ pub mod export {
     pub const PROTOCOL_UI: &str = "snp_protocol_ui";
     pub const PROTOCOL_EVENT: &str = "snp_protocol_event";
     pub const PROTOCOL_SAVE: &str = "snp_protocol_save";
+
+    /// 工具类插件：`(tool_idx, ctx_ptr, ctx_len) -> i64`（JSON UI）
+    pub const TOOL_UI: &str = "snp_tool_ui";
+    /// 工具类插件：`(tool_idx, ctx_ptr, ctx_len, ev_ptr, ev_len)`
+    pub const TOOL_EVENT: &str = "snp_tool_event";
+    /// 工具类插件：`(tool_idx, now_ms)`
+    pub const TOOL_TICK: &str = "snp_tool_tick";
 }
 
 /// 扩展注册信息（`snp_register` 返回的 JSON）。
@@ -61,14 +70,33 @@ pub struct ToolInfo {
     pub name_zh: String,
     #[serde(default)]
     pub name_en: String,
+    #[serde(default)]
+    pub description_zh: String,
+    #[serde(default)]
+    pub description_en: String,
+}
+
+impl ToolInfo {
+    pub fn name(&self, zh: bool) -> &str {
+        if zh || self.name_en.is_empty() {
+            &self.name_zh
+        } else {
+            &self.name_en
+        }
+    }
+
+    pub fn description(&self, zh: bool) -> &str {
+        if zh || self.description_en.is_empty() {
+            &self.description_zh
+        } else {
+            &self.description_en
+        }
+    }
 }
 
 impl Registration {
     pub fn protocol(&self, id: &str) -> Option<(usize, &ProtocolInfo)> {
-        self.protocols
-            .iter()
-            .enumerate()
-            .find(|(_, p)| p.id == id)
+        self.protocols.iter().enumerate().find(|(_, p)| p.id == id)
     }
 }
 
