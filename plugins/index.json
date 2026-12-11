@@ -3,16 +3,42 @@
   "api": 1,
   "plugins": [
     {
-      "id": "modbus_sim",
+      "id": "checks",
       "version": "0.1.0",
+      "api": 1,
+      "name_zh": "校验工具",
+      "name_en": "Checksum Tools",
+      "description_zh": "一个插件提供两个工具：CRC 计算、常用校验和（SUM8/SUM16/XOR/LRC）",
+      "description_en": "One plugin, two tools: CRC and common checksums",
+      "download": "https://github.com/muyiluop/serial_net_tool/releases/download/plugins/checks-0.1.0.zip",
+      "sha256": "f747a76ea1a6ba281b62f8e6423c347b09d217181425459e57da7c4270d1dfcf",
+      "size": 78508,
+      "updated": ""
+    },
+    {
+      "id": "hexlab",
+      "version": "0.1.0",
+      "api": 1,
+      "name_zh": "Hex 字节工具",
+      "name_en": "Hex Lab",
+      "description_zh": "一个插件提供两个工具：字节反转 / 字节序交换 / 位反转，以及 Base64、URL、JSON 编解码",
+      "description_en": "One plugin, two tools: byte reverse and text codecs",
+      "download": "https://github.com/muyiluop/serial_net_tool/releases/download/plugins/hexlab-0.1.0.zip",
+      "sha256": "adf46989e0cfca5571fb8462afe8d6fecb29472ee30dc9fb4ff17783c665a42f",
+      "size": 83769,
+      "updated": ""
+    },
+    {
+      "id": "modbus_sim",
+      "version": "0.2.0",
       "api": 1,
       "name_zh": "Modbus 从站模拟器",
       "name_en": "Modbus Slave Simulator",
-      "description_zh": "绑定串口/TCP 会话，按寄存器表应答 Modbus RTU / MBAP 请求",
+      "description_zh": "绑定串口/TCP 会话，按寄存器表应答 Modbus RTU / MBAP 请求；支持异常码、广播、应答延时与报文记录",
       "description_en": "Modbus RTU/TCP slave simulator bound to a session",
-      "download": "https://github.com/muyiluop/serial_net_tool/releases/download/plugins/modbus_sim-0.1.0.zip",
-      "sha256": "2b04c7c53c28986ee8b9ea8f607dc8c69c2e987b0223514e45547528d96a2332",
-      "size": 83738,
+      "download": "https://github.com/muyiluop/serial_net_tool/releases/download/plugins/modbus_sim-0.2.0.zip",
+      "sha256": "17f2d3345d47bef33dcd12791a38eda0cc8188127532ea71cee54d50e76a32bb",
+      "size": 92753,
       "updated": ""
     }
   ]
