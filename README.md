@@ -34,7 +34,7 @@
 
 ```bash
 cargo run --release          # 启动 GUI
-cargo test                   # 55 个测试（49 单元 + 6 通道集成）
+cargo test                   # 56 个测试（50 单元 + 6 通道集成）
 cargo build --release        # 产物：target/release/serial_net_tool.exe
 ```
 
@@ -75,7 +75,7 @@ cargo build --release        # 产物：target/release/serial_net_tool.exe
 | 结构化日志（限长、方向筛选、暂停、搜索高亮、换行） | ✅ | ✅ |
 | 接收碎片合并、跨包多字节字符解码（中文不乱码/不拆行） | ❌ | ✅ |
 | 日志导出 TXT / CSV / Hex dump | ✅ | ✅（时间范围筛选未实现） |
-| CRC8/16/32 + 自定义参数 | ✅ | ✅ |
+| CRC8/16/32 | ✅ | ✅（插件 `checks`，6 种预设） |
 | 校验和 SUM8/SUM16/XOR/LRC | ✅ | ✅ |
 | 进制转换、字符串↔Hex、字节序交换、Hex 转文件 | ✅ | ✅ |
 | 自动回复（精确/包含/前缀/正则 + 延时/限频 + 导入导出） | ✅ | ✅ |
@@ -184,17 +184,28 @@ cargo run --release
 
 ## 插件
 
-插件是**运行期加载的 wasm 模块**（wasmtime），新增协议/设备模拟不用重新编译宿主：
+插件是**运行期加载的 wasm 模块**（wasmtime），分两类，同一个插件可以同时提供两类能力：
+
+| 类别 | 注册方式 | 出现在哪 | 例子 |
+|---|---|---|---|
+| **协议类** | `snp_register` 里的 `protocols` | 会话头部「插件」绑定 → **会话内嵌面板**（可折叠、可拖高） | Modbus 从站模拟器 |
+| **工具类** | `snp_register` 里的 `tools` | 右侧「工具」下拉，与内置工具**平铺在一起** | 校验工具、Hex 字节工具 |
+
+一个插件可以注册多个工具——比如 `checks` 插件同时提供「CRC 计算」和「校验和」，
+`hexlab` 同时提供「字节反转」和「编解码」。
 
 - **安装**：`工具 → 插件管理` 里选本地 zip，或配置在线目录地址后拉取 `index.json`；
 - **目录**：`%USERPROFILE%\.serial_net_tool\plugins\<id>\`（`manifest.json` + `plugin.wasm`）；
-- **绑定**：会话头部「插件」→ 绑定协议；插件面板里的参数随会话保存；
-- **权限**：插件没有文件/网络权限，收发都走宿主：RX 由宿主转发，TX 走正常发送路径
-  （日志标 TX、统计计入）；
-- **示例**：`plugins/modbus_sim` —— Modbus RTU/MBAP 从站，支持 FC 01/02/03/04/05/06/0F/10，
-  32 个保持寄存器 + 32 个线圈，面板可直接改值。
+- **协议面板**：绑定后嵌在会话里（不再弹全局窗口），参数随会话保存；
+- **权限**：插件没有文件/网络权限，收发都走宿主：RX 由宿主转发、插件可应答，TX 走正常发送路径
+  （日志标 TX、统计计入）；工具类插件可把结果「填入发送区」（`snp.fill_send`）；
+- **示例**：
+  - `plugins/modbus_sim` —— Modbus RTU/MBAP 从站，FC 01/02/03/04/05/06/0F/10，
+    100 个保持/输入寄存器 + 64 个线圈/离散输入，支持异常码、广播、应答延时与报文记录；
+  - `plugins/checks` —— CRC（6 种预设）与 SUM8/SUM16/XOR/LRC；
+  - `plugins/hexlab` —— 字节反转/16 位交换/位反转，Base64、URL、JSON 编解码。
 
-| 插件管理 | 从站面板 |
+| 插件管理 | 协议面板（嵌在会话里） |
 |---|---|
 | ![插件管理](docs/screenshot-plugin-manager.png) | ![Modbus 从站面板](docs/screenshot-plugin-panel.png) |
 
@@ -207,7 +218,8 @@ cargo build --release --target wasm32-wasip1
 # 把 manifest.json + plugin.wasm 打成 zip 即可安装
 ```
 
-接口、manifest 格式、JSON UI 节点见 [docs/plugin-design.md](docs/plugin-design.md)。
+接口、manifest 格式、JSON UI 节点（含 `tabs` / `text_area` / 表格勾选单元格）见
+[docs/plugin-design.md](docs/plugin-design.md)。
 
 ### 插件发布（CI）
 
@@ -244,7 +256,7 @@ cargo build --release --target wasm32-wasip1
 cargo test
 ```
 
-- 49 个单元测试：CRC 参考向量（CRC-16/MODBUS 0x4B37、CRC-32 0xCBF43926 等）、
+- 50 个单元测试：CRC 参考向量（CRC-16/MODBUS 0x4B37、CRC-32 0xCBF43926 等）、
   校验和、字节序、Modbus RTU/TCP 帧、粘包重组、日志导出、自动回复、配置/记录持久化、
   插件加载（含真实 wasm 端到端）、代理识别（注册表/PAC 解析、CONNECT 隧道）。
   另有 2 个需要手动运行（`--ignored`）：线上目录抓取、本机代理识别。
@@ -319,3 +331,4 @@ SVG 线条统一归一化为白色，运行时由 `egui_extras` 的 SVG 加载�
 ## 许可
 
 与原项目保持一致（开源）。原版实现见 `D:\projects\workbuddy\serial_net_tool`。
+

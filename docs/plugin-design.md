@@ -1,10 +1,19 @@
 # 插件机制设计方案 v3（WebAssembly 运行时）
 
-> 状态：**MVP 已实现**（wasmtime + 协议插件 + 在线/本地安装 + Modbus 从站示例）
+> 状态：**协议类 + 工具类均已实现**（wasmtime + 在线/本地安装 + Modbus 从站 / 校验 / Hex 示例）
 >
 > 实现：`src/plugin/`（runtime/install/ui_bridge）、`crates/snp-plugin-abi`、`crates/snp-plugin-sdk`、
-> `plugins/modbus_sim`；界面入口：工具菜单「插件管理」、会话头部「插件」。
+> `plugins/{modbus_sim,checks,hexlab}`；界面入口：工具菜单「插件管理」、会话头部「插件」、右侧工具下拉。
 > 客户端渲染仍是**声明式 JSON UI**，插件不直接调用 egui。
+
+## 0. v2 变更速览
+
+| 变更 | v1（旧） | v2（现在） |
+|---|---|---|
+| 分类 | 只有协议 | `protocols` → 协议类；`tools` → 工具类；一个插件可同时提供 |
+| 协议面板 | 全局 `egui::Window` 浮窗 | **嵌在会话面板里**：一行 tab + 可折叠 + 拖拽高度 |
+| 工具入口 | 写死的内置枚举 | 内置工具与插件工具**平铺在同一个下拉**里 |
+| 插件示例 | modbus_sim（32 寄存器） | modbus_sim 0.2（100 寄存器/异常码/报文记录）、checks、hexlab |
 
 ## 1. 为什么 WASM 比原生 dll 更适合这里
 
@@ -35,7 +44,7 @@
 结论：**Modbus 主从站、水表模拟、协议解析、工具页 —— 全部适合 WASM**；
 如果将来真要支持 CAN/BLE 这种宿主没有的传输，再单独给宿主加传输原语（而不是回退到 dll）。
 
-### 1.2 当前实现（MVP）
+### 1.2 当前实现
 
 已落地：
 
@@ -44,22 +53,23 @@
 - **加载**：`%USERPROFILE%\.serial_net_tool\plugins\<id>\{manifest.json,plugin.wasm}`，
   校验 `api` 与 sha256，加载失败在插件管理里显示原因，不影响其他插件；
 - **安装**：插件管理里「安装本地插件包…」选 zip；或「在线插件」拉 `index.json`（GitHub 静态文件）
-  下载、校验、安装；
-- **绑定**：会话头部「插件」菜单绑定/解绑；绑定存 `session.plugins`，打开会话时 attach、
-  关闭时保存插件导出的配置；
+  下载、校验、安装；安装/卸载后**立即重新加载**，不需要重启；
+- **协议类**：会话头部「插件」菜单绑定/解绑；绑定存 `session.plugins`，打开会话时 attach、
+  关闭时保存插件导出的配置；面板**嵌在会话里**，多协议用 tab 切换；
+- **工具类**：`snp_tool_ui/event`，工具与内置工具并列在下拉里；可注册多个工具，
+  可以 `snp.fill_send` 把结果填进当前会话发送区；
 - **数据面**：会话 RX 转发 `snp_protocol_rx`；插件 `snp.send` 走宿主正常发送路径
   （日志标 TX、统计计入）；50ms tick；
-- **界面**：声明式 JSON 节点 `vstack/hstack/label/dim/status/separator/button/checkbox/number/text_edit/combo/table`，
-  表格可滚动、数字单元格可编辑；
-- **示例插件**：`plugins/modbus_sim` —— RTU/MBAP 从站，支持 FC 01/02/03/04/05/06/0F/10，
-  RTU-over-TCP 自动识别，32 个保持寄存器 + 32 个线圈，面板可直接改寄存器值。
+- **界面**：声明式 JSON 节点 `vstack/hstack/label/dim/status/separator/button/checkbox/number/
+  text_edit/text_area/combo/tabs/table`，表格支持可编辑数字、勾选单元格与滚动；
+- **示例插件**：`plugins/modbus_sim`（Modbus 从站 0.2）、`plugins/checks`（CRC/校验和）、
+  `plugins/hexlab`（字节反转/编解码）。
 
 暂未实现（设计里已留位置）：
 
-- 工具页插件（`ToolDesc` 注册接口已定义，工具面板尚未接插件页）；
 - 第三方传输原语（插件自建连接）；
 - 签名校验、崩溃兜底标记；
-- 卸载即生效（wasm 实例本身可以丢弃，但当前安装/卸载后仍需重启，ui 上会提示）。
+- 协议 RX/TX 的可选拦截（当前 RX 只旁听、TX 不经过插件）。
 
 ## 2. 架构
 
