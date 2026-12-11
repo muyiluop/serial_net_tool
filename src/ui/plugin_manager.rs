@@ -50,18 +50,6 @@ impl App {
         for &i in &open {
             self.plugin_attach_session(i);
         }
-        // 丢掉指向已不存在插件的面板
-        let available: Vec<(String, String)> = self
-            .plugins
-            .protocols()
-            .into_iter()
-            .map(|(p, info)| (p.to_owned(), info.id.clone()))
-            .collect();
-        self.plugin_panels.retain(|panel| {
-            available
-                .iter()
-                .any(|(p, proto)| p == &panel.plugin && proto == &panel.protocol)
-        });
     }
 
     pub(crate) fn plugin_start_catalog(&mut self, url: String) {
@@ -140,7 +128,6 @@ impl App {
                 for session in &mut self.sessions {
                     session.session.plugins.retain(|b| b.plugin != id);
                 }
-                self.plugin_panels.retain(|p| p.plugin != id);
                 self.plugin_reload();
                 self.save_sessions();
                 self.plugin_msg = Some(format!("已卸载 {id}"));

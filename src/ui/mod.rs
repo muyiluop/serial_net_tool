@@ -41,7 +41,10 @@ pub enum Action {
     OpenExport,
     OpenSettings,
     OpenPlugins,
-    NewRecord { text: String, mode: DataMode },
+    NewRecord {
+        text: String,
+        mode: DataMode,
+    },
     FillSend(String, Option<DataMode>),
     SendNow(String, DataMode),
     Status(String),
@@ -105,7 +108,6 @@ pub struct App {
     theme_check_at: Instant,
 
     plugins: crate::plugin::PluginManager,
-    plugin_panels: Vec<plugin_ui::PluginPanel>,
     plugin_tick_clock: crate::plugin::runtime::TickClock,
     plugin_catalog: Option<snp_plugin_abi::Catalog>,
     plugin_catalog_url: String,
@@ -167,7 +169,6 @@ impl App {
             ports_at: Instant::now(),
             theme_check_at: Instant::now(),
             plugins,
-            plugin_panels: Vec::new(),
             plugin_tick_clock: Default::default(),
             plugin_catalog: None,
             plugin_catalog_url,
@@ -219,8 +220,7 @@ impl App {
                 || s.timer_running
                 || s.file.sending
                 || !s.delayed_replies.is_empty()
-        }) || !self.plugin_panels.is_empty()
-            || self.plugin_job.is_some()
+        }) || self.plugin_job.is_some()
     }
 
     // ================= 动作处理 =================
@@ -342,15 +342,12 @@ impl App {
                             .find(|b| b.plugin == plugin && b.protocol == protocol)
                             .map(|b| b.config.clone())
                             .unwrap_or(serde_json::Value::Null);
-                        if let Err(e) =
-                            self.plugins
-                                .attach(&plugin, &protocol, key, &kind, &cfg)
-                        {
+                        if let Err(e) = self.plugins.attach(&plugin, &protocol, key, &kind, &cfg) {
                             self.set_status(format!("插件 {plugin}: {e}"));
                         }
                         self.plugin_apply_out();
                     }
-                    self.plugin_open_panel(&session_id, &plugin, &protocol);
+                    self.plugin_select_tab(session, &plugin, &protocol);
                     self.save_sessions();
                 }
                 Action::PluginUnbind {
@@ -374,9 +371,6 @@ impl App {
                             .plugins
                             .retain(|b| !(b.plugin == plugin && b.protocol == protocol));
                     }
-                    self.plugin_panels.retain(|p| {
-                        !(p.session == session_id && p.plugin == plugin && p.protocol == protocol)
-                    });
                     self.save_sessions();
                 }
                 Action::PluginOpenPanel {
@@ -384,14 +378,8 @@ impl App {
                     plugin,
                     protocol,
                 } => {
-                    let Some(session_id) = self
-                        .sessions
-                        .get(session)
-                        .map(|s| s.session.id.clone())
-                    else {
-                        continue;
-                    };
-                    self.plugin_open_panel(&session_id, &plugin, &protocol);
+                    self.plugin_select_tab(session, &plugin, &protocol);
+                    self.selected = Some(session);
                 }
             }
         }
@@ -580,13 +568,7 @@ impl App {
                             actions.push(Action::OpenSettings);
                             ui.close_menu();
                         }
-                        if menu_item(
-                            ui,
-                            &palette,
-                            icons::plug,
-                            tr(lang, "plugin_manager"),
-                            None,
-                        ) {
+                        if menu_item(ui, &palette, icons::plug, tr(lang, "plugin_manager"), None) {
                             actions.push(Action::OpenPlugins);
                             ui.close_menu();
                         }
@@ -650,9 +632,7 @@ impl App {
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new(label)
-                                            .size(10.5)
-                                            .color(palette.text_dim),
+                                        RichText::new(label).size(10.5).color(palette.text_dim),
                                     )
                                     .frame(false),
                                 )
@@ -665,10 +645,8 @@ impl App {
                                     ThemeMode::System => ThemeMode::Dark,
                                 };
                                 self.theme_mode = next;
-                                self.config.set(
-                                    "theme",
-                                    serde_json::Value::String(next.code().into()),
-                                );
+                                self.config
+                                    .set("theme", serde_json::Value::String(next.code().into()));
                                 self.refresh_theme(ctx);
                             }
                             ui.label(
@@ -1042,7 +1020,11 @@ impl App {
         let palette = self.palette;
         let plugin_data = self.plugin_menu_data(idx);
 
-        let s = &mut self.sessions[idx];
+        // 拆开借用：协议面板要同时改 `sessions[idx]` 和 `plugins`
+        let App {
+            sessions, plugins, ..
+        } = self;
+        let s = &mut sessions[idx];
         let title = state::session_title(&s.session, lang);
         let summary = s.params.summary(s.session.kind, lang);
 
@@ -1104,14 +1086,7 @@ impl App {
                             actions.push(Action::OpenConfig(idx));
                         }
 
-                        plugin_ui::header_menu(
-                            ui,
-                            lang,
-                            &palette,
-                            idx,
-                            &plugin_data,
-                            actions,
-                        );
+                        plugin_ui::header_menu(ui, lang, &palette, idx, &plugin_data, actions);
 
                         widgets::status_badge(
                             ui,
@@ -1122,6 +1097,12 @@ impl App {
                     });
                 });
             });
+
+        // ---- 绑定协议的嵌入式面板（会话内，不弹窗） ----
+        if !s.session.plugins.is_empty() {
+            ui.add_space(4.0);
+            plugin_ui::session_protocol_panel(ui, lang, &palette, s, plugins);
+        }
 
         // ---- MQTT 运行期面板（发布/订阅/遗嘱，可折叠） ----
         if s.session.kind == ChannelKind::Mqtt {
@@ -1392,7 +1373,6 @@ impl eframe::App for App {
         self.sidebar(ctx, &mut actions);
         self.tools_sidebar(ctx, &mut actions);
         self.central(ctx, &mut actions);
-        self.plugin_windows(ctx);
         self.dialogs(ctx);
         self.handle_actions(actions, ctx);
 
@@ -1425,11 +1405,7 @@ fn menu_item(
     let mut button = egui::Button::image_and_text(icon(palette.icon(), icons::MENU), text)
         .min_size(egui::vec2(184.0, 22.0));
     if let Some(shortcut) = shortcut {
-        button = button.shortcut_text(
-            RichText::new(shortcut)
-                .size(11.0)
-                .color(palette.text_dim),
-        );
+        button = button.shortcut_text(RichText::new(shortcut).size(11.0).color(palette.text_dim));
     }
     ui.add(button).clicked()
 }
