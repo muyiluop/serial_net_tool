@@ -21,10 +21,7 @@ pub fn render(ui: &mut egui::Ui, palette: &Palette, tree: &Value, events: &mut V
         }
         "label" => {
             let text = tree.get("text").and_then(|v| v.as_str()).unwrap_or("");
-            let dim = tree
-                .get("dim")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
+            let dim = tree.get("dim").and_then(|v| v.as_bool()).unwrap_or(false);
             let mut rich = RichText::new(text);
             if dim {
                 rich = rich.size(11.0).color(palette.text_dim);
@@ -36,10 +33,7 @@ pub fn render(ui: &mut egui::Ui, palette: &Palette, tree: &Value, events: &mut V
         }
         "status" => {
             let text = tree.get("text").and_then(|v| v.as_str()).unwrap_or("");
-            let level = tree
-                .get("level")
-                .and_then(|v| v.as_str())
-                .unwrap_or("ok");
+            let level = tree.get("level").and_then(|v| v.as_str()).unwrap_or("ok");
             let color = match level {
                 "err" => palette.err,
                 "warn" => palette.warn,
@@ -88,12 +82,8 @@ pub fn render(ui: &mut egui::Ui, palette: &Palette, tree: &Value, events: &mut V
             let max = tree.get("max").and_then(|v| v.as_i64()).unwrap_or(65535);
             let changed = ui
                 .push_id(id, |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut value)
-                            .range(min..=max)
-                            .speed(1.0),
-                    )
-                    .changed()
+                    ui.add(egui::DragValue::new(&mut value).range(min..=max).speed(1.0))
+                        .changed()
                 })
                 .inner;
             if changed {
@@ -158,6 +148,7 @@ pub fn render(ui: &mut egui::Ui, palette: &Palette, tree: &Value, events: &mut V
             }
         }
         "table" => table(ui, palette, tree, events),
+        "tabs" => tabs(ui, palette, tree, events),
         _ => {
             ui.label(RichText::new(format!("[未知控件 {kind}]")).color(palette.err));
         }
@@ -170,6 +161,62 @@ fn children(ui: &mut egui::Ui, palette: &Palette, tree: &Value, events: &mut Vec
             render(ui, palette, child, events);
         }
     }
+}
+
+/// 页签容器：`{"type":"tabs","id":"…","value":"hold","items":[{"id","label","content"}]}`。
+///
+/// 选中状态按控件 id 存在 egui 的临时数据里，插件不需要每帧回传。
+fn tabs(ui: &mut egui::Ui, palette: &Palette, tree: &Value, events: &mut Vec<UiEvent>) {
+    let id = tree.get("id").and_then(|v| v.as_str()).unwrap_or("tabs");
+    let items = tree
+        .get("items")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if items.is_empty() {
+        return;
+    }
+    let key = ui.id().with(("tabs_state", id));
+    let default = tree
+        .get("value")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let mut selected: String = ui
+        .data_mut(|d| d.get_temp::<String>(key))
+        .unwrap_or_else(|| default.to_owned());
+    let exists = items
+        .iter()
+        .any(|i| i.get("id").and_then(|v| v.as_str()) == Some(selected.as_str()));
+    if !exists {
+        selected = items
+            .first()
+            .and_then(|i| i.get("id"))
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_owned();
+    }
+
+    ui.horizontal_wrapped(|ui| {
+        for item in &items {
+            let iid = item.get("id").and_then(|v| v.as_str()).unwrap_or_default();
+            let label = item.get("label").and_then(|v| v.as_str()).unwrap_or(iid);
+            if ui
+                .selectable_label(selected == iid, RichText::new(label).size(12.0))
+                .clicked()
+            {
+                selected = iid.to_owned();
+            }
+        }
+    });
+
+    if let Some(content) = items
+        .iter()
+        .find(|i| i.get("id").and_then(|v| v.as_str()) == Some(selected.as_str()))
+        .and_then(|i| i.get("content"))
+    {
+        render(ui, palette, content, events);
+    }
+    ui.data_mut(|d| d.insert_temp(key, selected));
 }
 
 fn table(ui: &mut egui::Ui, palette: &Palette, tree: &Value, events: &mut Vec<UiEvent>) {
@@ -238,16 +285,29 @@ fn cell_widget(ui: &mut egui::Ui, palette: &Palette, cell: &Value, events: &mut 
         return;
     }
     let id = cell.get("id").and_then(|v| v.as_str());
+    // 布尔单元格：画成勾选框（线圈/离散输入）
+    if let Some(checked) = cell.get("checked").and_then(|v| v.as_bool()) {
+        let mut value = checked;
+        let key = id.unwrap_or("cell_check").to_owned();
+        let changed = ui
+            .push_id(key.clone(), |ui| ui.checkbox(&mut value, ""))
+            .inner
+            .changed();
+        if changed && id.is_some() {
+            events.push(UiEvent {
+                id: key,
+                kind: "bool".into(),
+                value: Some(Value::Bool(value)),
+            });
+        }
+        return;
+    }
     if let Some(number) = cell.get("number").and_then(|v| v.as_i64()) {
         let mut value = number;
         let changed = ui
             .push_id(id.unwrap_or("cell"), |ui| {
-                ui.add(
-                    egui::DragValue::new(&mut value)
-                        .range(0..=65535)
-                        .speed(1.0),
-                )
-                .changed()
+                ui.add(egui::DragValue::new(&mut value).range(0..=65535).speed(1.0))
+                    .changed()
             })
             .inner;
         if changed && let Some(id) = id {

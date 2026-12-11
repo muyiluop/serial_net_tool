@@ -16,9 +16,21 @@ const MAX_MEMORY: usize = 64 << 20;
 /// 插件在运行期产生、需要宿主执行的动作。
 #[derive(Clone, Debug)]
 pub enum PluginOut {
-    Send { session: u64, data: Vec<u8> },
-    Log { plugin: String, level: i32, message: String },
-    SaveConfig { plugin: String, protocol: String, session: u64, json: String },
+    Send {
+        session: u64,
+        data: Vec<u8>,
+    },
+    Log {
+        plugin: String,
+        level: i32,
+        message: String,
+    },
+    SaveConfig {
+        plugin: String,
+        protocol: String,
+        session: u64,
+        json: String,
+    },
 }
 
 #[derive(Default)]
@@ -161,7 +173,8 @@ impl PluginManager {
                 return Err("sha256 校验失败，文件可能被修改".into());
             }
         }
-        let module = Module::new(&self.engine, &bytes).map_err(|e| format!("wasm 加载失败：{e}"))?;
+        let module =
+            Module::new(&self.engine, &bytes).map_err(|e| format!("wasm 加载失败：{e}"))?;
         let mut store = Store::new(&self.engine, HostState::new());
         store.limiter(|s| s.limits.as_mut().expect("limits"));
         store.set_fuel(FUEL_PER_CALL).map_err(|e| e.to_string())?;
@@ -223,7 +236,10 @@ impl PluginManager {
     fn protocol_index(&self, plugin: &str, protocol: &str) -> Option<usize> {
         let idx = self.find(plugin)?;
         let rt = self.plugins[idx].runtime.as_ref()?;
-        rt.registration.protocols.iter().position(|p| p.id == protocol)
+        rt.registration
+            .protocols
+            .iter()
+            .position(|p| p.id == protocol)
     }
 
     fn with_runtime<T>(
@@ -231,7 +247,9 @@ impl PluginManager {
         plugin: &str,
         f: impl FnOnce(&mut Runtime) -> Result<T, String>,
     ) -> Result<T, String> {
-        let idx = self.find(plugin).ok_or_else(|| format!("插件 {plugin} 未加载"))?;
+        let idx = self
+            .find(plugin)
+            .ok_or_else(|| format!("插件 {plugin} 未加载"))?;
         let rt = self.plugins[idx]
             .runtime
             .as_mut()
@@ -473,10 +491,7 @@ impl Runtime {
     }
 
     fn free(&mut self, ptr: u32, len: u32) {
-        let _ = self.call(
-            "snp_free",
-            &[Val::I32(ptr as i32), Val::I32(len as i32)],
-        );
+        let _ = self.call("snp_free", &[Val::I32(ptr as i32), Val::I32(len as i32)]);
     }
 
     fn take_json(&mut self, value: &Val) -> Result<Value, String> {
@@ -615,7 +630,12 @@ fn build_linker(engine: &Engine) -> Result<Linker<HostState>, String> {
             },
         )
         .map_err(|e| e.to_string())?;
-    for name in ["environ_sizes_get", "environ_get", "args_sizes_get", "args_get"] {
+    for name in [
+        "environ_sizes_get",
+        "environ_get",
+        "args_sizes_get",
+        "args_get",
+    ] {
         linker
             .func_wrap(
                 "wasi_snapshot_preview1",
@@ -789,7 +809,10 @@ mod tests {
         let zip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("dist-plugins/modbus_sim-0.1.0.zip");
         if !zip.exists() {
-            eprintln!("skip: {} 不存在（先运行 tools/ci/package_plugins.py）", zip.display());
+            eprintln!(
+                "skip: {} 不存在（先运行 tools/ci/package_plugins.py）",
+                zip.display()
+            );
             return;
         }
         let root = std::env::temp_dir().join(format!("snp_pkg_{}", std::process::id()));
@@ -852,7 +875,13 @@ mod tests {
 
         let key = 42;
         manager
-            .attach("modbus_sim", "modbus", key, "serial", &serde_json::Value::Null)
+            .attach(
+                "modbus_sim",
+                "modbus",
+                key,
+                "serial",
+                &serde_json::Value::Null,
+            )
             .unwrap();
         let _ = manager.take_out();
 
@@ -873,10 +902,67 @@ mod tests {
         let crc = crc16(&reply[..reply.len() - 2]);
         assert_eq!(&reply[reply.len() - 2..], &crc.to_le_bytes());
 
+        // FC06 写单寄存器 → 再读回来
+        let mut write = vec![0x01, 0x06, 0x00, 0x00, 0x12, 0x34];
+        let crc = crc16(&write);
+        write.extend_from_slice(&crc.to_le_bytes());
+        manager.rx("modbus_sim", "modbus", key, &write, None);
+        let echoed = manager
+            .take_out()
+            .into_iter()
+            .find_map(|o| match o {
+                PluginOut::Send { data, .. } => Some(data),
+                _ => None,
+            })
+            .expect("FC06 应回显");
+        assert_eq!(echoed[..6], write[..6]);
+
+        manager.rx("modbus_sim", "modbus", key, &frame, None);
+        let read_back = manager
+            .take_out()
+            .into_iter()
+            .find_map(|o| match o {
+                PluginOut::Send { data, .. } => Some(data),
+                _ => None,
+            })
+            .expect("写后读应答应答");
+        assert_eq!(&read_back[3..5], &[0x12, 0x34]);
+
+        // 地址越界 → 异常码 0x02
+        let mut bad = vec![0x01, 0x03, 0x00, 0x63, 0x00, 0x02];
+        let crc = crc16(&bad);
+        bad.extend_from_slice(&crc.to_le_bytes());
+        manager.rx("modbus_sim", "modbus", key, &bad, None);
+        let exc = manager
+            .take_out()
+            .into_iter()
+            .find_map(|o| match o {
+                PluginOut::Send { data, .. } => Some(data),
+                _ => None,
+            })
+            .expect("越界应答应异常帧");
+        assert_eq!(&exc[..3], &[0x01, 0x83, 0x02]);
+
+        // 界面：五个页签，保持寄存器 100 行
+        let ui = manager.ui("modbus_sim", "modbus", key).unwrap();
         if std::env::var("SNP_DUMP_UI").is_ok() {
-            let ui = manager.ui("modbus_sim", "modbus", key).unwrap();
             println!("{}", serde_json::to_string_pretty(&ui).unwrap());
         }
+        let tabs = ui
+            .get("children")
+            .and_then(|c| c.as_array())
+            .and_then(|c| {
+                c.iter()
+                    .find(|n| n.get("type").and_then(|v| v.as_str()) == Some("tabs"))
+            })
+            .expect("界面里应有 tabs");
+        let items = tabs.get("items").and_then(|v| v.as_array()).unwrap();
+        assert_eq!(items.len(), 5, "保持/输入/线圈/离散/报文");
+        let hold_rows = items[0]
+            .pointer("/content/rows")
+            .and_then(|v| v.as_array())
+            .unwrap();
+        assert_eq!(hold_rows.len(), 100);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

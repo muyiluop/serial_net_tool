@@ -79,6 +79,14 @@ pub unsafe fn read_str(ptr: u32, len: u32) -> &'static str {
     unsafe { std::str::from_utf8_unchecked(bytes) }
 }
 
+/// 从插件线性内存读取二进制（RX 帧、配置等）。
+///
+/// # Safety
+/// `ptr`/`len` 必须来自宿主传入的有效区间。
+pub unsafe fn read_bytes(ptr: u32, len: u32) -> &'static [u8] {
+    unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) }
+}
+
 /// 把 JSON 结果打包成 `(ptr << 32) | len` 返回给宿主；宿主读取后会调用 `snp_free`。
 pub fn pack_json(value: impl serde::Serialize) -> u64 {
     let text = serde_json::to_string(&value).unwrap_or_else(|_| "null".to_owned());
@@ -168,6 +176,15 @@ pub mod ui {
 
     pub fn separator() -> Value {
         json!({"type": "separator"})
+    }
+
+    /// 页签容器：`items` 为 `(id, 显示名, 内容节点)`。
+    pub fn tabs(id: &str, value: &str, items: Vec<(String, String, Value)>) -> Value {
+        let items: Vec<Value> = items
+            .into_iter()
+            .map(|(id, label, content)| json!({"id": id, "label": label, "content": content}))
+            .collect();
+        json!({"type": "tabs", "id": id, "value": value, "items": items})
     }
 
     pub fn button(id: &str, text: impl Into<String>) -> Value {
