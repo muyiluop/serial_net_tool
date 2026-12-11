@@ -209,6 +209,10 @@ cargo run --release
 |---|---|
 | ![插件管理](docs/screenshot-plugin-manager.png) | ![Modbus 从站面板](docs/screenshot-plugin-panel.png) |
 
+工具下拉里，插件工具和内置工具并列（没有单独分组）：
+
+![工具插件](docs/screenshot-tool-plugins.png)
+
 开发插件（独立 crate，不依赖宿主源码）：
 
 ```bash
@@ -331,4 +335,5 @@ SVG 线条统一归一化为白色，运行时由 `egui_extras` 的 SVG 加载�
 ## 许可
 
 与原项目保持一致（开源）。原版实现见 `D:\projects\workbuddy\serial_net_tool`。
+
 
