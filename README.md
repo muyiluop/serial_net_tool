@@ -1,5 +1,7 @@
 # 串口与网络调试工具 · Rust 重构版
 
+[![release](https://img.shields.io/github/v/release/muyiluop/serial_net_tool?label=release&color=2dd4bf)](https://github.com/muyiluop/serial_net_tool/releases/latest)
+
 用 Rust 重写的串口/网络调试工具，功能对标原 Python + PySide6 版本（`D:\projects\workbuddy\serial_net_tool`）：
 多会话串口 / TCP / UDP / MQTT 收发、结构化通信日志、CRC 与校验和工具、自动回复、
 报文记录、Modbus 报文构造与解析，以及中英文界面和深/浅色主题。
@@ -18,11 +20,21 @@
 |---|---|
 | ![紧凑布局](docs/screenshot-compact.png) | ![图标栏](docs/screenshot-rail.png) |
 
-## 快速开始
+## 下载
+
+预编译的 Windows x64 便携版见 [Releases](https://github.com/muyiluop/serial_net_tool/releases/latest)：
+
+- `serial_net_tool-vX.Y.Z-windows-x64.zip`：`serial_net_tool.exe` + README + LICENSE，解压双击即用；
+- `SHA256SUMS.txt`：上面文件（及 exe）的 sha256，可 `Get-FileHash` 校验。
+
+单文件、无需安装、不依赖 .NET / VC 运行库 / Python。首次启动会在
+`%USERPROFILE%\.serial_net_tool\` 建配置目录，可直接沿用 Python 原版的 `config.json`。
+
+## 快速开始（从源码）
 
 ```bash
 cargo run --release          # 启动 GUI
-cargo test                   # 42 个测试（36 单元 + 6 通道集成）
+cargo test                   # 55 个测试（49 单元 + 6 通道集成）
 cargo build --release        # 产物：target/release/serial_net_tool.exe
 ```
 
@@ -241,6 +253,23 @@ cargo test
 
 UI 冒烟（Windows，可选）：`tools/capture.ps1` 启动并截图窗口，`tools/click.ps1` 模拟点击；
 本次开发即用它们完成端到端验证（打开 UDP 组播会话 → 收发包 → 日志/统计正确）。
+
+## 发版（CI）
+
+`.github/workflows/release.yml`：推 `v*` 标签（或在 Actions 里手动填标签）时，在
+`windows-latest` 上构建，产出 `serial_net_tool-<tag>-windows-x64.zip` 与 `SHA256SUMS.txt`，
+发布为 GitHub Release 并标记 latest：
+
+```bash
+# 1. 改 Cargo.toml 里的 version
+# 2. 提交后打标签推送
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+工作流第一步就校验「标签 == v + Cargo 版本」，不一致直接失败，避免版本号和产物对不上；
+Release 说明自动附带提交列表，构建产物也留一份 Actions artifact（7 天）便于排查。
+插件包走另一条流水线，见上面的「插件发布（CI）」。
 
 ## 已知差异 / 未移植
 

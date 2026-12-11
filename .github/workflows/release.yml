@@ -1,0 +1,113 @@
+name: release
+
+# 打 v* 标签（或在 Actions 里手动指定标签）时构建 Windows 发行包，
+# 上传到 GitHub Releases 并标记为 latest。
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "发布标签，例如 v0.1.0（必须与 Cargo.toml 的 version 对应）"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 校验标签与版本
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' |
+            Select-Object -First 1).Matches.Groups[1].Value
+          if ("v$version" -ne $env:TAG) {
+            throw "标签 $env:TAG 与 Cargo.toml 里的版本 v$version 不一致"
+          }
+          Add-Content -Path $env:GITHUB_ENV -Value "APP_VERSION=$version" -Encoding utf8
+          Add-Content -Path $env:GITHUB_ENV -Value "PKG=serial_net_tool-$env:TAG-windows-x64" -Encoding utf8
+          Write-Host "发布版本：$env:TAG（$version）"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: 切换官方 crates.io 源
+        # 仓库里的 .cargo/config.toml 指向清华 TUNA 镜像（国内开发用），
+        # Runner 在海外，用官方源反而更快更稳
+        shell: pwsh
+        run: Remove-Item .cargo/config.toml -ErrorAction SilentlyContinue
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-windows
+
+      - name: 构建
+        run: cargo build --release --locked
+
+      - name: 打包
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/serial_net_tool.exe dist/
+          Copy-Item README.md, LICENSE dist/
+          Compress-Archive -Path dist/serial_net_tool.exe, dist/README.md, dist/LICENSE `
+            -DestinationPath "dist/$env:PKG.zip" -CompressionLevel Optimal
+
+          $hashes = foreach ($f in @("$env:PKG.zip", "serial_net_tool.exe")) {
+            $h = (Get-FileHash "dist/$f" -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $f"
+          }
+          Set-Content -Path dist/SHA256SUMS.txt -Value $hashes -Encoding ascii
+          Get-Content dist/SHA256SUMS.txt
+          Get-ChildItem dist | Select-Object Name, Length
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PKG }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: 发布 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: 串口与网络调试工具 ${{ env.TAG }}
+          generate_release_notes: true
+          make_latest: true
+          fail_on_unmatched_files: true
+          body: |
+            Windows x64 便携版，单 exe、无运行时依赖，解压即用。
+
+            | 文件 | 说明 |
+            |---|---|
+            | `${{ env.PKG }}.zip` | `serial_net_tool.exe` + README + LICENSE |
+            | `SHA256SUMS.txt` | 上述文件的 sha256 |
+
+            插件（如 Modbus 从站模拟器）在应用内「工具 → 插件管理」里在线安装，
+            目录：https://raw.githubusercontent.com/muyiluop/serial_net_tool/rust/plugins/index.json
+          files: |
+            dist/${{ env.PKG }}.zip
+            dist/SHA256SUMS.txt
