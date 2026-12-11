@@ -127,25 +127,11 @@ impl FileSend {
     }
 }
 
-/// 会话内嵌协议面板的状态（运行期，不落盘）。
-#[derive(Clone, Debug)]
+/// 会话工作区（日志 / 协议插件）的标签选中状态（运行期，不落盘）。
+#[derive(Clone, Debug, Default)]
 pub struct PluginPanelState {
-    /// 是否展开插件内容区（收起时只留一行 tab）。
-    pub open: bool,
-    /// 内容区高度（像素）。
-    pub height: f32,
-    /// 当前选中的 tab，键为 `plugin/protocol`。
+    /// 当前选中的 tab，键为 `plugin/protocol`；`None` 表示通信日志。
     pub tab: Option<String>,
-}
-
-impl Default for PluginPanelState {
-    fn default() -> Self {
-        Self {
-            open: true,
-            height: 240.0,
-            tab: None,
-        }
-    }
 }
 
 /// 协议 tab 的键。

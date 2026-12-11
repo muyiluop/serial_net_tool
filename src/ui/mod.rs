@@ -14,6 +14,7 @@ mod state;
 mod telemetry;
 mod tools_panel;
 mod widgets;
+mod workarea;
 
 use std::time::{Duration, Instant};
 
@@ -1112,12 +1113,6 @@ impl App {
                 });
             });
 
-        // ---- 绑定协议的嵌入式面板（会话内，不弹窗） ----
-        if !s.session.plugins.is_empty() {
-            ui.add_space(4.0);
-            plugin_ui::session_protocol_panel(ui, lang, &palette, s, plugins);
-        }
-
         // ---- MQTT 运行期面板（发布/订阅/遗嘱，可折叠） ----
         if s.session.kind == ChannelKind::Mqtt {
             egui::CollapsingHeader::new(RichText::new(tr(lang, "mqtt_panel_title")).size(12.0))
@@ -1129,7 +1124,7 @@ impl App {
                 });
         }
 
-        // ---- 日志填满剩余空间，发送区按内容高度贴住底部 ----
+        // ---- 日志/协议插件工作区填满剩余空间，发送区按内容高度贴住底部 ----
         ui.add_space(4.0);
         let avail = ui.available_rect_before_wrap();
 
@@ -1141,17 +1136,17 @@ impl App {
         send_recv::send_panel(&mut send_ui, lang, &palette, encoding, s, actions);
         let send_rect = send_ui.min_rect();
 
-        let log_rect = egui::Rect::from_min_max(
+        let area_rect = egui::Rect::from_min_max(
             avail.min,
             egui::pos2(avail.max.x, (send_rect.min.y - 6.0).max(avail.min.y + 80.0)),
         );
 
-        let mut log_ui = ui.new_child(
+        let mut area_ui = ui.new_child(
             egui::UiBuilder::new()
-                .max_rect(log_rect)
+                .max_rect(area_rect)
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
-        send_recv::log_panel(&mut log_ui, lang, &palette, s, actions);
+        workarea::show(&mut area_ui, lang, &palette, s, plugins, actions);
 
         ui.advance_cursor_after_rect(avail);
     }

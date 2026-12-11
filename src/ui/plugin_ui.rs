@@ -13,7 +13,6 @@ use crate::theme::Palette;
 
 use super::Action;
 use super::App;
-use super::icons;
 use super::state::{SessionState, plugin_tab_key};
 
 /// 会话头部插件菜单需要的展示数据（在借用会话前算好）。
@@ -267,154 +266,76 @@ impl App {
     pub(crate) fn plugin_select_tab(&mut self, idx: usize, plugin: &str, protocol: &str) {
         if let Some(s) = self.sessions.get_mut(idx) {
             s.plugin_panel.tab = Some(plugin_tab_key(plugin, protocol));
-            s.plugin_panel.open = true;
         }
     }
 }
 
-/// 会话面板里的协议区：一行 tab + 插件自己画的界面（可折叠、可拖高）。
+/// 插件协议的内容区（标签页由 `workarea` 画，这里只负责渲染插件界面）。
 ///
 /// 用自由函数而不是 `&mut self`，这样能同时借 `sessions[idx]` 与 `plugins`。
-pub(crate) fn session_protocol_panel(
+pub(crate) fn protocol_body(
     ui: &mut egui::Ui,
     lang: Lang,
     palette: &Palette,
+    plugin: &str,
+    protocol: &str,
     s: &mut SessionState,
     plugins: &mut PluginManager,
 ) {
-    let bindings: Vec<(String, String)> = s
-        .session
-        .plugins
-        .iter()
-        .filter(|b| b.enabled)
-        .map(|b| (b.plugin.clone(), b.protocol.clone()))
-        .collect();
-    if bindings.is_empty() {
+    let rect = ui.available_rect_before_wrap();
+    if rect.height() < 24.0 || rect.width() < 24.0 {
         return;
     }
-
-    let keys: Vec<String> = bindings
-        .iter()
-        .map(|(p, pr)| plugin_tab_key(p, pr))
-        .collect();
-    let resolve = |tab: &Option<String>| -> usize {
-        tab.as_ref()
-            .and_then(|k| keys.iter().position(|x| x == k))
-            .unwrap_or(0)
-    };
-    // 会话里存的 tab 失效（插件被卸载、绑定变了）时回到第一个
-    if s.plugin_panel.tab.as_deref() != Some(keys[resolve(&s.plugin_panel.tab)].as_str()) {
-        s.plugin_panel.tab = Some(keys[resolve(&s.plugin_panel.tab)].clone());
-    }
-
-    let connected = s.channel.is_some();
     let session_key = App::plugin_session_key(&s.session.id);
+    let connected = s.channel.is_some();
     let mut events = Vec::new();
 
-    egui::Frame::new()
-        .fill(palette.panel)
-        .stroke(egui::Stroke::new(1.0, palette.border_soft))
-        .corner_radius(egui::CornerRadius::same(4))
-        .inner_margin(egui::Margin::symmetric(10, 6))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                for (i, (plugin, protocol)) in bindings.iter().enumerate() {
-                    let selected = i == resolve(&s.plugin_panel.tab);
-                    let name = protocol_display(plugins, plugin, protocol, lang);
-                    if ui
-                        .selectable_label(selected, RichText::new(name).size(12.0))
-                        .clicked()
-                    {
-                        s.plugin_panel.tab = Some(keys[i].clone());
-                        s.plugin_panel.open = true;
-                    }
+    // 与日志区同样的容器画法，保证切换标签时视觉一致
+    let corner = egui::CornerRadius::same(3);
+    ui.painter().rect_filled(rect, corner, palette.panel);
+    ui.painter().rect_stroke(
+        rect,
+        corner,
+        egui::Stroke::new(1.0, palette.border_soft),
+        egui::StrokeKind::Inside,
+    );
+
+    let parent = ui;
+    let inner = rect.shrink2(egui::vec2(8.0, 6.0));
+    let mut body = parent.new_child(
+        egui::UiBuilder::new()
+            .max_rect(inner)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    egui::ScrollArea::vertical()
+        .id_salt(("plugin_body", s.session.id.clone(), plugin, protocol))
+        .auto_shrink([false, false])
+        .show(&mut body, |ui| {
+            if !connected {
+                let hint = if lang == Lang::En {
+                    "Session not connected: settings can still be edited"
+                } else {
+                    "会话未连接：参数仍可编辑，连接后生效"
+                };
+                ui.label(RichText::new(hint).size(11.0).color(palette.warn));
+            }
+            match plugins.ui(plugin, protocol, session_key) {
+                Some(tree) => ui_bridge::render(ui, palette, &tree, &mut events),
+                None => {
+                    let msg = if lang == Lang::En {
+                        "Plugin returned no UI (unloaded or failed to load)"
+                    } else {
+                        "插件没有返回界面（可能已卸载或加载失败）"
+                    };
+                    ui.label(RichText::new(msg).size(11.0).color(palette.text_dim));
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let icon = if s.plugin_panel.open {
-                        icons::chevron_up(palette.text_dim, icons::MENU)
-                    } else {
-                        icons::chevron_down(palette.text_dim, icons::MENU)
-                    };
-                    let tip = if s.plugin_panel.open {
-                        "收起协议面板"
-                    } else {
-                        "展开协议面板"
-                    };
-                    if ui
-                        .add(egui::Button::image(icon).frame(false))
-                        .on_hover_text(tip)
-                        .clicked()
-                    {
-                        s.plugin_panel.open = !s.plugin_panel.open;
-                    }
-                });
-            });
-
-            if !s.plugin_panel.open {
-                return;
-            }
-
-            let cur = resolve(&s.plugin_panel.tab);
-            let (plugin, protocol) = (bindings[cur].0.clone(), bindings[cur].1.clone());
-            ui.add_space(4.0);
-            // 固定高度开一个子 UI，保证拖拽条真的能改变可视高度
-            let body_h = s.plugin_panel.height;
-            let (rect, _) = ui.allocate_exact_size(
-                egui::vec2(ui.available_width(), body_h),
-                egui::Sense::hover(),
-            );
-            let mut body = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(rect)
-                    .layout(egui::Layout::top_down(egui::Align::Min)),
-            );
-            egui::ScrollArea::vertical()
-                .id_salt(("plugin_body", s.session.id.clone(), keys[cur].clone()))
-                .auto_shrink([false, false])
-                .show(&mut body, |ui| {
-                    if !connected {
-                        ui.label(
-                            RichText::new("会话未连接：参数仍可编辑，连接后生效")
-                                .size(11.0)
-                                .color(palette.warn),
-                        );
-                    }
-                    match plugins.ui(&plugin, &protocol, session_key) {
-                        Some(tree) => ui_bridge::render(ui, palette, &tree, &mut events),
-                        None => {
-                            ui.label(
-                                RichText::new("插件没有返回界面（可能已卸载或加载失败）")
-                                    .size(11.0)
-                                    .color(palette.text_dim),
-                            );
-                        }
-                    }
-                });
-
-            // 底部拖拽条：调整面板高度
-            ui.add_space(2.0);
-            let (rect, resp) =
-                ui.allocate_exact_size(egui::vec2(ui.available_width(), 7.0), egui::Sense::drag());
-            let hot = resp.hovered() || resp.dragged();
-            ui.painter().rect_filled(
-                egui::Rect::from_center_size(rect.center(), egui::vec2(48.0, 3.0)),
-                2.0,
-                if hot { palette.accent } else { palette.border },
-            );
-            if hot {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
-            }
-            if resp.dragged() {
-                s.plugin_panel.height =
-                    (s.plugin_panel.height + resp.drag_delta().y).clamp(120.0, 560.0);
             }
         });
+    parent.advance_cursor_after_rect(rect);
 
-    let cur = resolve(&s.plugin_panel.tab);
     for event in events {
         if let Ok(value) = serde_json::to_value(&event) {
-            plugins.event(&bindings[cur].0, &bindings[cur].1, session_key, &value);
+            plugins.event(plugin, protocol, session_key, &value);
         }
     }
 }

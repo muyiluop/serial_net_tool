@@ -14,7 +14,7 @@ use super::icons;
 use super::state::{DataMode, DirFilter, SessionState};
 use super::widgets::{Icon, dim_label, hline, icon_button};
 
-const ROW_HEIGHT: f32 = 18.0;
+const ROW_HEIGHT: f32 = 22.0;
 
 /// 日志工具条 + 通信日志（占满剩余高度）。
 pub fn log_panel(
@@ -64,6 +64,7 @@ pub fn send_panel(
 
 // ==================== 日志工具条 ====================
 
+/// 单行工具条：左边显示模式与开关，右边搜索与统计（日志区留最大高度）。
 fn log_toolbar(
     ui: &mut Ui,
     lang: Lang,
@@ -71,10 +72,10 @@ fn log_toolbar(
     s: &mut SessionState,
     actions: &mut Vec<Action>,
 ) {
-    let stats = format!("RX {}  ·  TX {}", s.log.rx_bytes(), s.log.tx_bytes());
-    ui.horizontal_wrapped(|ui| {
+    // 窄窗口只保留最基本的控件，避免把搜索框挤出去
+    let wide = ui.available_width() >= 660.0;
+    ui.horizontal(|ui| {
         // 显示模式
-        dim_label(ui, tr(lang, "display"));
         if ui
             .selectable_label(s.display_mode == DataMode::Ascii, "ASCII")
             .clicked()
@@ -89,24 +90,13 @@ fn log_toolbar(
             s.display_mode = DataMode::Hex;
             s.refresh_search();
         }
-        ui.separator();
+        ui.add_space(4.0);
 
         ui.checkbox(&mut s.show_timestamp, tr(lang, "timestamp"));
         ui.checkbox(&mut s.autoscroll, tr(lang, "auto_scroll"));
-        ui.separator();
+        ui.add_space(2.0);
 
-        dim_label(ui, tr(lang, "log_filter"));
-        egui::ComboBox::from_id_salt("log_filter_combo")
-            .width(76.0)
-            .selected_text(tr(lang, s.filter.label_key()))
-            .show_ui(ui, |ui| {
-                for filter in [DirFilter::Both, DirFilter::Tx, DirFilter::Rx] {
-                    ui.selectable_value(&mut s.filter, filter, tr(lang, filter.label_key()));
-                }
-            });
-        ui.separator();
-
-        // 图标操作：暂停 / 清空 / 导出 / 换行（tooltip 说明）
+        // 常用操作
         let pause_tip = if s.paused {
             tr(lang, "log_resume")
         } else {
@@ -131,73 +121,94 @@ fn log_toolbar(
         if icon_button(ui, palette, Icon::Wrap, tr(lang, "log_wrap"), s.wrap).clicked() {
             s.wrap = !s.wrap;
         }
-        ui.separator();
 
-        // 搜索
-        let edit = ui.add(
-            egui::TextEdit::singleline(&mut s.search)
-                .hint_text(tr(lang, "log_search"))
-                .desired_width(128.0)
-                .id(search_id(&s.session.id)),
+        // 低频项收进「…」：收发筛选 / 日志上限
+        ui.menu_button(
+            RichText::new("…").size(14.0).color(palette.text_dim),
+            |ui| {
+                ui.set_min_width(148.0);
+                ui.label(
+                    RichText::new(tr(lang, "log_filter"))
+                        .size(11.0)
+                        .color(palette.text_dim),
+                );
+                for filter in [DirFilter::Both, DirFilter::Tx, DirFilter::Rx] {
+                    ui.selectable_value(&mut s.filter, filter, tr(lang, filter.label_key()));
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label(tr(lang, "log_max_lines"));
+                    ui.add(
+                        egui::DragValue::new(&mut s.max_lines)
+                            .range(100..=200000)
+                            .speed(100.0),
+                    );
+                });
+            },
         );
-        if edit.changed() {
-            s.refresh_search();
-        }
-        if ui
-            .add(
-                egui::Button::image(icons::chevron_up(palette.icon(), 12.0))
-                    .min_size(egui::vec2(22.0, 22.0)),
-            )
-            .on_hover_text(tr(lang, "log_search_prev"))
-            .clicked()
-        {
-            search_step(s, false);
-        }
-        if ui
-            .add(
-                egui::Button::image(icons::chevron_down(palette.icon(), 12.0))
-                    .min_size(egui::vec2(22.0, 22.0)),
-            )
-            .on_hover_text(tr(lang, "log_search_next"))
-            .clicked()
-        {
-            search_step(s, true);
-        }
-        if !s.search.is_empty() {
-            dim_label(
-                ui,
-                &format!(
-                    "{}/{}",
-                    s.search_cursor.min(s.search_hits.len()),
-                    s.search_hits.len()
-                ),
-            );
-        }
-        ui.separator();
 
-        dim_label(ui, tr(lang, "log_max_lines"));
-        ui.add(
-            egui::DragValue::new(&mut s.max_lines)
-                .range(100..=200000)
-                .speed(100.0),
-        )
-        .on_hover_text(tr(lang, "log_max_lines"));
-        ui.add(
-            egui::Label::new(
-                RichText::new(stats)
-                    .monospace()
-                    .size(11.0)
-                    .color(palette.text_dim),
-            )
-            .wrap_mode(egui::TextWrapMode::Extend),
-        );
-        if s.paused && s.pending_while_paused > 0 {
-            ui.label(
-                RichText::new(format!("+{}", s.pending_while_paused))
-                    .size(11.0)
-                    .color(palette.warn),
+        // 右侧：搜索框贴右，翻页与统计在它左边
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut s.search)
+                    .hint_text(tr(lang, "log_search"))
+                    .desired_width(if wide { 132.0 } else { 96.0 })
+                    .id(search_id(&s.session.id)),
             );
-        }
+            if edit.changed() {
+                s.refresh_search();
+            }
+            if ui
+                .add(
+                    egui::Button::image(icons::chevron_down(palette.icon(), 12.0))
+                        .min_size(egui::vec2(22.0, 22.0)),
+                )
+                .on_hover_text(tr(lang, "log_search_next"))
+                .clicked()
+            {
+                search_step(s, true);
+            }
+            if ui
+                .add(
+                    egui::Button::image(icons::chevron_up(palette.icon(), 12.0))
+                        .min_size(egui::vec2(22.0, 22.0)),
+                )
+                .on_hover_text(tr(lang, "log_search_prev"))
+                .clicked()
+            {
+                search_step(s, false);
+            }
+            if !s.search.is_empty() {
+                dim_label(
+                    ui,
+                    &format!(
+                        "{}/{}",
+                        s.search_cursor.min(s.search_hits.len()),
+                        s.search_hits.len()
+                    ),
+                );
+            }
+            if wide {
+                ui.separator();
+                let stats = format!("RX {}  ·  TX {}", s.log.rx_bytes(), s.log.tx_bytes());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(stats)
+                            .monospace()
+                            .size(11.0)
+                            .color(palette.text_dim),
+                    )
+                    .wrap_mode(egui::TextWrapMode::Extend),
+                );
+                if s.paused && s.pending_while_paused > 0 {
+                    ui.label(
+                        RichText::new(format!("+{}", s.pending_while_paused))
+                            .size(11.0)
+                            .color(palette.warn),
+                    );
+                }
+            }
+        });
     });
 }
 
@@ -265,28 +276,7 @@ fn row_job(
             ..Default::default()
         },
     );
-    if !rec.peer.is_empty() {
-        job.append(
-            &format!(" @{}", rec.peer),
-            0.0,
-            TextFormat {
-                font_id: mono.clone(),
-                color: palette.text_dim,
-                ..Default::default()
-            },
-        );
-    }
-    if !rec.topic.is_empty() {
-        job.append(
-            &format!(" #{}", rec.topic),
-            0.0,
-            TextFormat {
-                font_id: mono.clone(),
-                color: palette.info,
-                ..Default::default()
-            },
-        );
-    }
+    // 对端/主题/标记等附加信息放到行尾（右对齐注释列），正文保持干净
     job.append(
         " ",
         0.0,
@@ -366,18 +356,8 @@ fn log_view(ui: &mut Ui, lang: Lang, palette: &Palette, s: &mut SessionState) {
     }
     let visible = s.visible_rows();
 
-    // 手动绘制日志容器，保证始终填满分配到的区域（Frame 会自动收缩）
-    let corner = egui::CornerRadius::same(3);
-    ui.painter().rect_filled(rect, corner, palette.log_bg);
-    ui.painter().rect_stroke(
-        rect,
-        corner,
-        egui::Stroke::new(1.0, palette.border_soft),
-        egui::StrokeKind::Inside,
-    );
-
     let parent = ui;
-    let inner = rect.shrink2(egui::vec2(7.0, 5.0));
+    let inner = rect.shrink2(egui::vec2(4.0, 2.0));
     let mut ui = parent.new_child(
         egui::UiBuilder::new()
             .max_rect(inner)
@@ -420,12 +400,7 @@ fn log_view(ui: &mut Ui, lang: Lang, palette: &Palette, s: &mut SessionState) {
         area.show(&mut ui, |ui| {
             for &idx in &visible[start..] {
                 let rec = &s.log.all()[idx];
-                let job = row_job(ui, lang, palette, rec, s.show_timestamp, &s.search);
-                ui.add(
-                    egui::Label::new(job)
-                        .wrap_mode(egui::TextWrapMode::Wrap)
-                        .selectable(true),
-                );
+                log_row(ui, lang, palette, rec, s.show_timestamp, &s.search, true);
             }
         });
     } else {
@@ -441,17 +416,75 @@ fn log_view(ui: &mut Ui, lang: Lang, palette: &Palette, s: &mut SessionState) {
             for row in range {
                 let idx = visible[row];
                 let rec = &s.log.all()[idx];
-                let job = row_job(ui, lang, palette, rec, s.show_timestamp, &s.search);
-                ui.add(
-                    egui::Label::new(job)
-                        .wrap_mode(egui::TextWrapMode::Truncate)
-                        .selectable(true),
-                );
+                log_row(ui, lang, palette, rec, s.show_timestamp, &s.search, false);
             }
         });
     }
 
     parent.advance_cursor_after_rect(rect);
+}
+
+/// 一行日志：正文左对齐，附加信息（对端/主题/帧说明）右对齐。
+fn log_row(
+    ui: &mut Ui,
+    lang: Lang,
+    palette: &Palette,
+    rec: &crate::logs::LogRecord,
+    show_ts: bool,
+    search: &str,
+    wrap: bool,
+) {
+    let job = row_job(ui, lang, palette, rec, show_ts, search);
+    let note = row_note(lang, rec);
+    ui.horizontal(|ui| {
+        let note_w = if note.is_empty() {
+            0.0
+        } else {
+            let w = ui
+                .painter()
+                .layout_no_wrap(note.clone(), FontId::proportional(11.0), palette.text_dim)
+                .size()
+                .x;
+            (w + 12.0).min(ui.available_width() * 0.45)
+        };
+        let text_w = (ui.available_width() - note_w).max(80.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(text_w, if wrap { 0.0 } else { ROW_HEIGHT }),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                let label = egui::Label::new(job).selectable(true);
+                ui.add(if wrap {
+                    label.wrap_mode(egui::TextWrapMode::Wrap)
+                } else {
+                    label.wrap_mode(egui::TextWrapMode::Truncate)
+                });
+            },
+        );
+        if !note.is_empty() {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add(
+                    egui::Label::new(RichText::new(note).size(11.0).color(palette.text_dim))
+                        .wrap_mode(egui::TextWrapMode::Truncate)
+                        .selectable(false),
+                );
+            });
+        }
+    });
+}
+
+/// 行尾注释：只展示可靠的事实信息（MQTT 主题 / 对端 / 文件事件），
+/// 不做协议猜测——同一串字节可能是任意协议，标注反而会误导。
+fn row_note(lang: Lang, rec: &crate::logs::LogRecord) -> String {
+    if !rec.topic.is_empty() {
+        return format!("#{}", rec.topic);
+    }
+    if !rec.peer.is_empty() {
+        return rec.peer.clone();
+    }
+    if rec.tag == "file" {
+        return tr(lang, "file").to_owned();
+    }
+    String::new()
 }
 
 // ==================== 发送区 ====================

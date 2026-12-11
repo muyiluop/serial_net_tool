@@ -287,6 +287,8 @@ pub fn show(
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt("tool_selector")
             .width(210.0)
+            // 内置 + 插件工具都在同一份列表里，默认 200pt 会裁掉末尾几项
+            .height(420.0)
             .selected_text(selected_label.clone())
             .show_ui(ui, |ui| {
                 for (key, label) in &entries {

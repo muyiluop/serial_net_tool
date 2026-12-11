@@ -37,10 +37,7 @@ icon_fn!(close, "../../assets/icons/x.svg");
 icon_fn!(settings, "../../assets/icons/settings-2.svg");
 icon_fn!(chevron_up, "../../assets/icons/chevron-up.svg");
 icon_fn!(chevron_down, "../../assets/icons/chevron-down.svg");
-icon_fn!(
-    panel_left_close,
-    "../../assets/icons/panel-left-close.svg"
-);
+icon_fn!(panel_left_close, "../../assets/icons/panel-left-close.svg");
 icon_fn!(panel_left_open, "../../assets/icons/panel-left-open.svg");
 icon_fn!(file_input, "../../assets/icons/file-input.svg");
 icon_fn!(file_output, "../../assets/icons/file-output.svg");
