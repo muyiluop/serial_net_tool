@@ -647,15 +647,23 @@ pub extern "C" fn snp_protocol_tick(_idx: u32, session: u64, now_ms: u64) {
             _ => None,
         })
         .collect();
+    let mut dirty = false;
     for (i, p) in st.points.iter_mut().enumerate() {
-        p.generator.step(&mut p.value, dt, follow_src[i]);
+        if p.generator.step(&mut p.value, dt, follow_src[i]) {
+            dirty = true;
+        }
     }
     // 2) 跑规则
-    st.run_rules(now_ms, dt);
+    if st.run_rules(now_ms, dt) {
+        dirty = true;
+    }
     // 3) 记录本拍的值，供下一拍判断"变化"
     st.snapshot();
     st.written.clear();
-    host::repaint();
+    // 只有真的动了才请求重绘，空闲时不空转
+    if dirty {
+        host::repaint();
+    }
 }
 
 // ==================== 帧处理 ====================
@@ -942,7 +950,9 @@ fn handle_pdu(st: &mut State, pdu: &[u8]) -> Option<Vec<u8>> {
 // ==================== 规则引擎 ====================
 
 impl State {
-    fn run_rules(&mut self, now_ms: u64, dt: u32) {
+    /// 返回是否有规则真正执行了动作（用于决定要不要重绘）。
+    fn run_rules(&mut self, now_ms: u64, dt: u32) -> bool {
+        let mut fired = false;
         let changed = self.changed_points();
         let written = self.written.clone();
         let count = self.rules.len();
@@ -990,7 +1000,9 @@ impl State {
             }
             self.rules[i].last_fire = now_ms;
             self.rules[i].fired = true;
+            fired = true;
         }
+        fired
     }
 
     fn eval_expr(&self, text: &str) -> Result<f64, String> {
