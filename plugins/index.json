@@ -37,8 +37,8 @@
       "description_zh": "动态点表（Bool/Int16/Float32 等 + 字节序），值生成器与事件规则，可模拟「开泵→液位上涨→到上限自动停泵」这类设备行为",
       "description_en": "Modbus RTU/TCP slave simulator with typed points, value generators and event rules",
       "download": "https://github.com/muyiluop/serial_net_tool/releases/download/plugins/modbus_sim-0.3.0.zip",
-      "sha256": "028c1d8649f98273f16811642ec465a3e4a036c351896c6f57c3039ac3a802ae",
-      "size": 135506,
+      "sha256": "0ffa772a64e965df19dabd42d32ab2faeecd462c2fb78875b007cf1c5b4a043f",
+      "size": 135576,
       "updated": ""
     }
   ]
