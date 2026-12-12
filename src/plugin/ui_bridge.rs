@@ -19,6 +19,43 @@ pub fn render(ui: &mut egui::Ui, palette: &Palette, tree: &Value, events: &mut V
         "hstack" => {
             ui.horizontal_wrapped(|ui| children(ui, palette, tree, events));
         }
+        // 卡片：固定宽度的带框小块
+        "card" => {
+            let width = tree.get("width").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+            egui::Frame::new()
+                .fill(palette.panel_alt)
+                .stroke(egui::Stroke::new(1.0, palette.border_soft))
+                .corner_radius(egui::CornerRadius::same(4))
+                .inner_margin(egui::Margin::symmetric(8, 6))
+                .show(ui, |ui| {
+                    if width > 0.0 {
+                        ui.set_min_width(width);
+                        ui.set_max_width(width);
+                    }
+                    ui.vertical(|ui| children(ui, palette, tree, events));
+                });
+        }
+        // 卡片流：按可用宽度算列数，自动换行（`width` 是单个子项宽度）
+        "flow" => {
+            let item_w = tree.get("width").and_then(|v| v.as_f64()).unwrap_or(220.0) as f32;
+            let id = tree.get("id").and_then(|v| v.as_str()).unwrap_or("flow");
+            let gap = ui.spacing().item_spacing.x.max(6.0);
+            let cols = (((ui.available_width() + gap) / (item_w + gap)).floor() as usize).max(1);
+            let Some(items) = tree.get("children").and_then(|v| v.as_array()) else {
+                return;
+            };
+            egui::Grid::new(id)
+                .num_columns(cols)
+                .spacing([gap, gap])
+                .show(ui, |ui| {
+                    for (i, child) in items.iter().enumerate() {
+                        render(ui, palette, child, events);
+                        if (i + 1) % cols == 0 {
+                            ui.end_row();
+                        }
+                    }
+                });
+        }
         "label" => {
             let text = tree.get("text").and_then(|v| v.as_str()).unwrap_or("");
             let dim = tree.get("dim").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -162,9 +199,13 @@ pub fn render(ui: &mut egui::Ui, palette: &Palette, tree: &Value, events: &mut V
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
             let mono = tree.get("mono").and_then(|v| v.as_bool()).unwrap_or(true);
+            let hint = tree.get("hint").and_then(|v| v.as_str()).unwrap_or("");
             let mut edit = egui::TextEdit::multiline(&mut text)
                 .desired_rows(rows)
                 .desired_width(f32::INFINITY);
+            if !hint.is_empty() {
+                edit = edit.hint_text(hint);
+            }
             if mono {
                 edit = edit.font(egui::TextStyle::Monospace);
             }

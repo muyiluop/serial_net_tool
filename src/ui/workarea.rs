@@ -37,15 +37,8 @@ pub fn show(
     });
     s.plugin_panel.tab = selected.map(|i| plugin_tab_key(&bindings[i].0, &bindings[i].1));
 
-    // ---- 标签行 ----
+    // ---- 标签行：插件在前，通信日志永远排最后 ----
     ui.horizontal(|ui| {
-        let log_selected = selected.is_none();
-        if ui
-            .selectable_label(log_selected, RichText::new(tr(lang, "log_tab")).size(12.0))
-            .clicked()
-        {
-            s.plugin_panel.tab = None;
-        }
         for (i, (plugin, protocol)) in bindings.iter().enumerate() {
             let name = plugin_ui::protocol_display(plugins, plugin, protocol, lang);
             if ui
@@ -54,6 +47,15 @@ pub fn show(
             {
                 s.plugin_panel.tab = Some(plugin_tab_key(plugin, protocol));
             }
+        }
+        if ui
+            .selectable_label(
+                selected.is_none(),
+                RichText::new(tr(lang, "log_tab")).size(12.0),
+            )
+            .clicked()
+        {
+            s.plugin_panel.tab = None;
         }
     });
     ui.add_space(2.0);
