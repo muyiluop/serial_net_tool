@@ -13,7 +13,7 @@
 | 分类 | 只有协议 | `protocols` → 协议类；`tools` → 工具类；一个插件可同时提供 |
 | 协议面板 | 全局 `egui::Window` 浮窗 | **会话工作区的标签页**：与「通信日志」并排，选中即占满整块区域 |
 | 工具入口 | 写死的内置枚举 | 内置工具与插件工具**平铺在同一个下拉**里 |
-| 插件示例 | modbus_sim（32 寄存器） | modbus_sim 0.2（100 寄存器/异常码/报文记录）、checks、hexlab |
+| 插件示例 | modbus_sim（32 寄存器） | modbus_sim 0.3（动态点表/值生成器/事件规则）、checks、hexlab |
 
 ## 1. 为什么 WASM 比原生 dll 更适合这里
 
@@ -62,7 +62,7 @@
   （日志标 TX、统计计入）；50ms tick；
 - **界面**：声明式 JSON 节点 `vstack/hstack/label/dim/status/separator/button/checkbox/number/
   text_edit/text_area/combo/tabs/table`，表格支持可编辑数字、勾选单元格与滚动；
-- **示例插件**：`plugins/modbus_sim`（Modbus 从站 0.2）、`plugins/checks`（CRC/校验和）、
+- **示例插件**：`plugins/modbus_sim`（Modbus 从站 0.3：点表 + 生成器 + 规则）、`plugins/checks`（CRC/校验和）、
   `plugins/hexlab`（字节反转/编解码）。
 
 暂未实现（设计里已留位置）：

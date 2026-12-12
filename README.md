@@ -89,7 +89,8 @@ cargo build --release        # 产物：target/release/serial_net_tool.exe
 | 配置导入/导出、会话持久化 | ✅ | ✅ |
 | 隐私遥测（默认关闭、本地计数、查看/清除） | ✅ | ✅ |
 | 插件发现/SDK（Python 模块动态加载） | ✅ | ⚠️ 改为内置页面 + 启用/禁用 |
-| Modbus 主站轮询、寄存器映射、PLC 模拟器 | ✅ | ❌ 未移植（见「已知差异」） |
+| Modbus 从站模拟（动态点表 / 值生成 / 事件规则） | ✅ | ✅（插件 `modbus_sim` 0.3） |
+| Modbus 主站轮询 | ✅ | ❌ 未移植（见「已知差异」） |
 
 ## 架构
 
@@ -203,12 +204,15 @@ cargo run --release
 - **权限**：插件没有文件/网络权限，收发都走宿主：RX 由宿主转发、插件可应答，TX 走正常发送路径
   （日志标 TX、统计计入）；工具类插件可把结果「填入发送区」（`snp.fill_send`）；
 - **示例**：
-  - `plugins/modbus_sim` —— Modbus RTU/MBAP 从站，FC 01/02/03/04/05/06/0F/10，
-    100 个保持/输入寄存器 + 64 个线圈/离散输入，支持异常码、广播、应答延时与报文记录；
+  - `plugins/modbus_sim` —— Modbus RTU/MBAP 从站，FC 01/02/03/04/05/06/0F/10；
+    **动态点表**（Bool/Int16/UInt16/Int32/UInt32/Float32/Float64 + AB/BA/ABCD/CDAB/BADC/DCBA 字节序，
+    一个点位可占 1–4 个寄存器），**值生成器**（积分/斜坡/正弦/随机/计数/跟随）与
+    **事件规则**（触发 + 表达式条件 + 动作），可模拟「开泵→液位上涨→到上限自动停泵」这类设备行为；
+    未定义地址读回 0，支持异常码、广播与应答延时；
   - `plugins/checks` —— CRC（6 种预设）与 SUM8/SUM16/XOR/LRC；
   - `plugins/hexlab` —— 字节反转/16 位交换/位反转，Base64、URL、JSON 编解码。
 
-| 插件管理 | 协议插件标签页（占满整块区域） |
+| 插件管理 | Modbus 从站：点表卡片 + 事件规则（插件在前，日志永远最后） |
 |---|---|
 | ![插件管理](docs/screenshot-plugin-manager.png) | ![Modbus 从站面板](docs/screenshot-plugin-panel.png) |
 
@@ -292,8 +296,9 @@ Release 说明自动附带提交列表，构建产物也留一份 Actions artifa
 
 ## 已知差异 / 未移植
 
-1. **Modbus 主站/从站引擎**（`engine.py`、`register_map.py`）与 **PLC 模拟器**未移植；
-   Rust 版提供报文构造器与帧解析器。主站轮询、寄存器表、从站应答可作为下一步。
+1. **Modbus 主站轮询**（`engine.py`、`register_map.py`）未移植：Rust 版提供报文构造器、
+   帧解析器，以及插件形式的**从站模拟**（点表 + 值生成器 + 事件规则，见 `plugins/modbus_sim`）；
+   主站轮询仍可作为下一步。
 2. **插件动态加载**：Rust 版改为 **wasm 运行期加载**（wasmtime），插件可在线安装、
    不依赖宿主源码；Python 的模块扫描/SDK 不再适用，内置扩展（字节反转、编解码）仍是工具页。
    插件接口与示例见 [docs/plugin-design.md](docs/plugin-design.md) 和 `plugins/modbus_sim`。

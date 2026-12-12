@@ -11,6 +11,7 @@ pub use serde_json::{Value, json};
 /// 宿主 ABI 版本（插件必须与宿主一致）。
 pub const ABI_VERSION: i32 = snp_plugin_abi::ABI_VERSION;
 
+#[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "snp")]
 unsafe extern "C" {
     #[link_name = "log"]
@@ -26,6 +27,23 @@ unsafe extern "C" {
     #[link_name = "fill_send"]
     fn host_fill_send(ptr: u32, len: u32);
 }
+
+// 非 wasm 目标（`cargo test -p <插件>`）没有宿主，给一组空实现，
+// 这样插件里的纯逻辑（编解码、规则、表达式）可以在本机直接跑单测。
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn host_log(_level: i32, _ptr: u32, _len: u32) {}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn host_send(_session: u64, _ptr: u32, _len: u32) {}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn host_repaint() {}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn host_now_ms() -> u64 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn host_save_config(_session: u64, _ptr: u32, _len: u32) {}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn host_fill_send(_ptr: u32, _len: u32) {}
 
 /// 宿主提供的函数。
 pub mod host {

@@ -1,12 +1,12 @@
 [package]
 name = "modbus_sim"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Modbus RTU/TCP 从站模拟器（serial_net_tool wasm 插件）"
 license = "MIT"
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 snp-plugin-sdk = { path = "../../crates/snp-plugin-sdk" }

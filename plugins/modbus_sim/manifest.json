@@ -3,10 +3,10 @@
   "id": "modbus_sim",
   "name_zh": "Modbus 从站模拟器",
   "name_en": "Modbus Slave Simulator",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "api": 1,
-  "description_zh": "绑定串口/TCP 会话，按寄存器表应答 Modbus RTU / MBAP 请求；支持异常码、广播、应答延时与报文记录",
-  "description_en": "Modbus RTU/TCP slave simulator bound to a session",
+  "description_zh": "动态点表（Bool/Int16/Float32 等 + 字节序），值生成器与事件规则，可模拟「开泵→液位上涨→到上限自动停泵」这类设备行为",
+  "description_en": "Modbus RTU/TCP slave simulator with typed points, value generators and event rules",
   "authors": [
     "muyiluop"
   ],

@@ -877,6 +877,7 @@ impl TickClock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn sha256_of_empty() {
@@ -968,7 +969,7 @@ mod tests {
             .unwrap();
         let _ = manager.take_out();
 
-        // FC03 读 2 个保持寄存器（初值 0）
+        // FC03 读 2 个保持寄存器（空点表 → 返回 0，不报异常）
         let mut frame = vec![0x01, 0x03, 0x00, 0x00, 0x00, 0x02];
         let crc = crc16(&frame);
         frame.extend_from_slice(&crc.to_le_bytes());
@@ -981,11 +982,33 @@ mod tests {
         });
         let reply = reply.expect("插件应答应答帧");
         assert_eq!(&reply[..3], &[0x01, 0x03, 0x04]);
+        assert_eq!(&reply[3..7], &[0x00, 0x00, 0x00, 0x00]);
         assert_eq!(reply.len(), 9);
         let crc = crc16(&reply[..reply.len() - 2]);
         assert_eq!(&reply[reply.len() - 2..], &crc.to_le_bytes());
 
-        // FC06 写单寄存器 → 再读回来
+        // 界面：空点表 + 「新增点」按钮，没有页签
+        let ui = manager.ui("modbus_sim", "modbus", key).unwrap();
+        let flat = serde_json::to_string(&ui).unwrap();
+        assert!(!flat.contains("\"tabs\""), "v3 不再有页签");
+        assert!(flat.contains("pt_add"), "应有新增点按钮");
+        assert!(flat.contains("还没有点位"), "空表应有提示");
+
+        // 通过界面新增一个 U16 点位（液位 → 保持寄存器 0）
+        for ev in [
+            json!({ "id": "pt_add", "kind": "click" }),
+            json!({ "id": "pe_name", "kind": "text", "value": "液位" }),
+            json!({ "id": "pe_addr", "kind": "text", "value": "0" }),
+            json!({ "id": "pe_save", "kind": "click" }),
+        ] {
+            manager.event("modbus_sim", "modbus", key, &ev);
+        }
+        let ui = manager.ui("modbus_sim", "modbus", key).unwrap();
+        let flat = serde_json::to_string(&ui).unwrap();
+        assert!(flat.contains("液位"), "保存后应出现点位卡片");
+        assert!(flat.contains("\"card\""), "点位用卡片展示");
+
+        // 写单寄存器 → 再读回来
         let mut write = vec![0x01, 0x06, 0x00, 0x00, 0x12, 0x34];
         let crc = crc16(&write);
         write.extend_from_slice(&crc.to_le_bytes());
@@ -1011,8 +1034,24 @@ mod tests {
             .expect("写后读应答应答");
         assert_eq!(&read_back[3..5], &[0x12, 0x34]);
 
-        // 地址越界 → 异常码 0x02
-        let mut bad = vec![0x01, 0x03, 0x00, 0x63, 0x00, 0x02];
+        // 未定义地址读回 0（v3 的取舍：地址表是稀疏的，不报异常）
+        let mut spare = vec![0x01, 0x03, 0x00, 0x63, 0x00, 0x01];
+        let crc = crc16(&spare);
+        spare.extend_from_slice(&crc.to_le_bytes());
+        manager.rx("modbus_sim", "modbus", key, &spare, None);
+        let zeros = manager
+            .take_out()
+            .into_iter()
+            .find_map(|o| match o {
+                PluginOut::Send { data, .. } => Some(data),
+                _ => None,
+            })
+            .expect("未定义地址也应应答");
+        assert_eq!(&zeros[..3], &[0x01, 0x03, 0x02]);
+        assert_eq!(&zeros[3..5], &[0x00, 0x00]);
+
+        // 数量为 0 → 异常码 03
+        let mut bad = vec![0x01, 0x03, 0x00, 0x00, 0x00, 0x00];
         let crc = crc16(&bad);
         bad.extend_from_slice(&crc.to_le_bytes());
         manager.rx("modbus_sim", "modbus", key, &bad, None);
@@ -1023,29 +1062,8 @@ mod tests {
                 PluginOut::Send { data, .. } => Some(data),
                 _ => None,
             })
-            .expect("越界应答应异常帧");
-        assert_eq!(&exc[..3], &[0x01, 0x83, 0x02]);
-
-        // 界面：五个页签，保持寄存器 100 行
-        let ui = manager.ui("modbus_sim", "modbus", key).unwrap();
-        if std::env::var("SNP_DUMP_UI").is_ok() {
-            println!("{}", serde_json::to_string_pretty(&ui).unwrap());
-        }
-        let tabs = ui
-            .get("children")
-            .and_then(|c| c.as_array())
-            .and_then(|c| {
-                c.iter()
-                    .find(|n| n.get("type").and_then(|v| v.as_str()) == Some("tabs"))
-            })
-            .expect("界面里应有 tabs");
-        let items = tabs.get("items").and_then(|v| v.as_array()).unwrap();
-        assert_eq!(items.len(), 5, "保持/输入/线圈/离散/报文");
-        let hold_rows = items[0]
-            .pointer("/content/rows")
-            .and_then(|v| v.as_array())
-            .unwrap();
-        assert_eq!(hold_rows.len(), 100);
+            .expect("数量非法应答应异常帧");
+        assert_eq!(&exc[..3], &[0x01, 0x83, 0x03]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
