@@ -11,8 +11,8 @@
       "description_zh": "一个插件提供两个工具：CRC 计算、常用校验和（SUM8/SUM16/XOR/LRC）",
       "description_en": "One plugin, two tools: CRC and common checksums",
       "download": "https://github.com/muyiluop/serial_net_tool/releases/download/plugins/checks-0.1.0.zip",
-      "sha256": "a5bd9ec6b38958d1df042c4cf759b58c38e5ed39472f4f0db38cc65f224e24b1",
-      "size": 78510,
+      "sha256": "acc17e79fa50ab44aeb177170f74975e5d0233d546f64d87b2b335cb8b58368e",
+      "size": 78509,
       "updated": ""
     },
     {
@@ -30,15 +30,15 @@
     },
     {
       "id": "modbus_sim",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "api": 1,
       "name_zh": "Modbus 从站模拟器",
       "name_en": "Modbus Slave Simulator",
       "description_zh": "动态点表（Bool/Int16/Float32 等 + 字节序），值生成器与事件规则，可模拟「开泵→液位上涨→到上限自动停泵」这类设备行为",
       "description_en": "Modbus RTU/TCP slave simulator with typed points, value generators and event rules",
-      "download": "https://github.com/muyiluop/serial_net_tool/releases/download/plugins/modbus_sim-0.3.0.zip",
-      "sha256": "0ffa772a64e965df19dabd42d32ab2faeecd462c2fb78875b007cf1c5b4a043f",
-      "size": 135576,
+      "download": "https://github.com/muyiluop/serial_net_tool/releases/download/plugins/modbus_sim-0.3.1.zip",
+      "sha256": "8ba2f09ab20ae9c3b9d28bfee4ee3ea589ac5b2ae6df41c0facb42cfe66d4b95",
+      "size": 136475,
       "updated": ""
     }
   ]
