@@ -186,6 +186,7 @@ pub fn render(ui: &mut egui::Ui, palette: &Palette, tree: &Value, events: &mut V
         }
         "table" => table(ui, palette, tree, events),
         "tabs" => tabs(ui, palette, tree, events),
+        "modal" => modal(ui, palette, tree, events),
         "text_area" => {
             let id = tree.get("id").and_then(|v| v.as_str()).unwrap_or("area");
             let mut text = tree
@@ -232,6 +233,76 @@ fn children(ui: &mut egui::Ui, palette: &Palette, tree: &Value, events: &mut Vec
         for child in items {
             render(ui, palette, child, events);
         }
+    }
+}
+
+/// 弹框：居中窗口 + 遮罩，渲染在面板之上（不占父容器的布局）。
+///
+/// 标题栏的 × 和 Esc 都能关；关闭时把 `close` 指定的控件 id 当成一次点击回传，
+/// 插件据此清掉自己的编辑状态。点遮罩**不**关闭——和连接配置弹框保持一致，避免误触丢编辑。
+fn modal(ui: &mut egui::Ui, palette: &Palette, tree: &Value, events: &mut Vec<UiEvent>) {
+    let ctx = ui.ctx().clone();
+    let id = tree.get("id").and_then(|v| v.as_str()).unwrap_or("modal");
+    let title = tree.get("title").and_then(|v| v.as_str()).unwrap_or("");
+    let width = tree.get("width").and_then(|v| v.as_f64()).unwrap_or(420.0) as f32;
+    let close_id = tree.get("close").and_then(|v| v.as_str()).unwrap_or("");
+
+    let mut frame = egui::Frame::window(&ctx.style());
+    frame.fill = palette.panel;
+    frame.stroke = egui::Stroke::new(1.0, palette.border);
+    frame.inner_margin = egui::Margin::symmetric(12, 8);
+    frame.shadow = egui::epaint::Shadow {
+        offset: [0, 6],
+        blur: 20,
+        spread: 0,
+        color: egui::Color32::from_black_alpha(if palette.dark { 120 } else { 48 }),
+    };
+
+    let mut close = false;
+    let modal = egui::Modal::new(egui::Id::new(("snp_modal", id)))
+        .frame(frame)
+        .backdrop_color(backdrop_color(palette))
+        .show(&ctx, |ui| {
+            ui.set_width(width);
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(title)
+                        .size(13.0)
+                        .strong()
+                        .color(palette.text),
+                );
+                let icon = crate::ui::icons::TOOLBAR;
+                ui.add_space((ui.available_width() - icon).max(0.0));
+                if ui
+                    .add(egui::Button::image(crate::ui::icons::close(
+                        palette.text_dim,
+                        icon,
+                    )))
+                    .on_hover_text("关闭")
+                    .clicked()
+                {
+                    close = true;
+                }
+            });
+            ui.separator();
+            // 不用 ScrollArea：弹框是自动尺寸的 Area，滚动区在这里会被压扁到几行高
+            children(ui, palette, tree, events);
+        });
+    // Esc 关闭；弹框里有下拉展开时，这一下先给下拉
+    let esc = modal.is_top_modal
+        && !modal.any_popup_open
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    if (close || esc) && !close_id.is_empty() {
+        events.push(UiEvent::click(close_id));
+    }
+}
+
+fn backdrop_color(palette: &Palette) -> egui::Color32 {
+    if palette.dark {
+        egui::Color32::from_black_alpha(140)
+    } else {
+        // 浅色主题下纯黑会很脏，改用低透明度的深灰
+        egui::Color32::from_rgba_unmultiplied(40, 44, 52, 70)
     }
 }
 

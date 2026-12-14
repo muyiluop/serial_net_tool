@@ -60,8 +60,9 @@
   可以 `snp.fill_send` 把结果填进当前会话发送区；
 - **数据面**：会话 RX 转发 `snp_protocol_rx`；插件 `snp.send` 走宿主正常发送路径
   （日志标 TX、统计计入）；50ms tick；
-- **界面**：声明式 JSON 节点 `vstack/hstack/label/dim/status/separator/button/checkbox/number/
-  text_edit/text_area/combo/tabs/table`，表格支持可编辑数字、勾选单元格与滚动；
+- **界面**：声明式 JSON 节点 `vstack/hstack/flow/card/modal/label/dim/status/separator/button/
+  checkbox/number/text_edit/text_area/combo/tabs/table`，`flow` 按宽度自动换行排列卡片，
+  `modal` 是带遮罩的居中弹框（编辑表单用它），表格支持可编辑数字、勾选单元格与滚动；
 - **示例插件**：`plugins/modbus_sim`（Modbus 从站 0.3：点表 + 生成器 + 规则）、`plugins/checks`（CRC/校验和）、
   `plugins/hexlab`（字节反转/编解码）。
 
@@ -338,7 +339,18 @@ CAN/BLE 这种宿主没有的传输，仍然需要宿主先加支持（和 dll �
 ```
 
 第一版节点：`vstack` `hstack` `label` `button` `checkbox` `text_edit` `number`
-`combo` `separator` `table` `log` `status`。后续按需加 `tabs` `chart` `progress` `image`。
+`combo` `separator` `table` `log` `status`。之后陆续加了 `tabs` `card` `flow` `modal`，
+后续按需加 `chart` `progress` `image`。
+
+`modal` 是带遮罩的居中弹框：
+
+```json
+{"type":"modal","id":"edit","title":"编辑点位","width":520,"close":"pe_cancel","children":[…节点…]}
+```
+
+宿主不管弹框的开合状态：点标题栏 × 或按 Esc（且没有展开的下拉）时，它把 `close`
+里的 id 当成一次 click 回传，由插件关掉对应的编辑态；点遮罩不关闭，避免误触丢编辑。
+弹框不占父容器的布局，渲染在整个窗口之上，所以插件可以把它放在 UI 树的任意位置。
 
 性能：只在面板可见时请求；插件缓存树，状态变化才重建；100 行表格的 JSON
 约 10KB，按 10Hz 更新完全无压力。

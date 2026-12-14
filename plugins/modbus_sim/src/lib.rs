@@ -571,7 +571,7 @@ pub extern "C" fn snp_protocol_attach(
         kind: kind.to_owned(),
         ..Default::default()
     };
-    st.apply(&cfg);
+    st.apply(cfg);
     st.snapshot();
     map.insert(session, st);
 }
@@ -606,7 +606,7 @@ pub extern "C" fn snp_protocol_rx(
     let Some(st) = map.get_mut(&session) else {
         return;
     };
-    st.rx.extend_from_slice(&data);
+    st.rx.extend_from_slice(data);
     if st.rx.len() > 4096 {
         let keep = st.rx.len() - 512;
         st.rx.drain(..keep);
@@ -848,7 +848,7 @@ fn handle_pdu(st: &mut State, pdu: &[u8]) -> Option<Vec<u8>> {
                     byte = 0;
                 }
             }
-            if bits.len() % 8 != 0 {
+            if !bits.len().is_multiple_of(8) {
                 out.push(byte);
             }
             out
@@ -1200,11 +1200,45 @@ fn build_ui(st: &State) -> Value {
         ));
     }
 
-    // 编辑面板（同一时间只有一个）
+    // 编辑弹框（同一时间只有一个）：浮在面板之上，不占布局
     match &st.edit {
-        Edit::Point(d) => col.push(point_editor(d)),
-        Edit::Gen(d) => col.push(gen_editor(st, d)),
-        Edit::Rule(d) => col.push(rule_editor(st, d)),
+        Edit::Point(d) => col.push(ui::modal(
+            "edit_modal",
+            if d.id == 0 {
+                "新增点位"
+            } else {
+                "编辑点位"
+            },
+            520.0,
+            "pe_cancel",
+            point_editor(d),
+        )),
+        Edit::Gen(d) => {
+            let name = st
+                .points
+                .iter()
+                .find(|p| p.id == d.point)
+                .map(|p| p.name.clone())
+                .unwrap_or_default();
+            col.push(ui::modal(
+                "edit_modal",
+                format!("值生成器 · {name}"),
+                520.0,
+                "ge_cancel",
+                gen_editor(st, d),
+            ))
+        }
+        Edit::Rule(d) => col.push(ui::modal(
+            "edit_modal",
+            if d.id == 0 {
+                "新增规则"
+            } else {
+                "编辑规则"
+            },
+            640.0,
+            "re_cancel",
+            rule_editor(st, d),
+        )),
         Edit::None => {}
     }
 
@@ -1352,33 +1386,27 @@ fn point_editor(d: &PointDraft) -> Value {
         row3.push(ui::text_edit("pe_offset", d.offset.clone()));
     }
 
-    json!({
-        "type": "card",
-        "width": 520.0,
-        "children": [
-            ui::label(if d.id == 0 { "新增点位" } else { "编辑点位" }),
-            ui::hstack(vec![
-                ui::label("名称"), ui::text_edit("pe_name", d.name.clone()),
-                ui::label("区"), ui::combo("pe_area", d.area.zh(), area_options),
-            ]),
-            ui::hstack(row2),
-            ui::hstack(row3),
-            ui::hstack(vec![
-                ui::button("pe_save", "保存"),
-                ui::button("pe_cancel", "取消"),
-                ui::dim("系数/偏移只影响界面显示的工程值，不影响报文"),
-            ]),
-        ]
-    })
+    json!({ "type": "vstack", "children": [
+        ui::hstack(vec![
+            ui::label("名称"), ui::text_edit("pe_name", d.name.clone()),
+            ui::label("区"), ui::combo("pe_area", d.area.zh(), area_options),
+        ]),
+        ui::hstack(row2),
+        ui::hstack(row3),
+        if bits {
+            ui::dim("位区按位编址：地址就是位序号，值 0/1")
+        } else {
+            ui::dim("系数/偏移只影响界面显示的工程值，不影响报文")
+        },
+        ui::separator(),
+        ui::hstack(vec![
+            ui::primary_button("pe_save", "保存"),
+            ui::button("pe_cancel", "取消"),
+        ]),
+    ] })
 }
 
 fn gen_editor(st: &State, d: &GenDraft) -> Value {
-    let name = st
-        .points
-        .iter()
-        .find(|p| p.id == d.point)
-        .map(|p| p.name.clone())
-        .unwrap_or_default();
     let kinds = vec![
         "固定".to_owned(),
         "积分".to_owned(),
@@ -1389,16 +1417,13 @@ fn gen_editor(st: &State, d: &GenDraft) -> Value {
         "跟随".to_owned(),
     ];
     let kind_label = kind_zh(&d.kind);
-    let mut rows = vec![
-        ui::label(format!("值生成器 · {name}")),
-        ui::hstack(vec![
-            ui::label("类型"),
-            ui::combo("ge_kind", kind_label, kinds),
-            ui::label("参数"),
-            ui::text_edit("ge_params", d.params.clone()),
-        ]),
-        ui::dim(Gen::params_hint(&d.kind)),
-    ];
+    let mut row = vec![ui::label("类型"), ui::combo("ge_kind", kind_label, kinds)];
+    // 固定值没有参数，填了也没用，干脆不显示输入框
+    if d.kind != "static" {
+        row.push(ui::label("参数"));
+        row.push(ui::text_edit("ge_params", d.params.clone()));
+    }
+    let mut rows = vec![ui::hstack(row), ui::dim(Gen::params_hint(&d.kind))];
     if d.kind == "follow" {
         let names: Vec<String> = st.points.iter().map(|p| p.name.clone()).collect();
         rows.push(ui::hstack(vec![
@@ -1406,11 +1431,12 @@ fn gen_editor(st: &State, d: &GenDraft) -> Value {
             ui::combo("ge_src", d.src.clone(), names),
         ]));
     }
+    rows.push(ui::separator());
     rows.push(ui::hstack(vec![
-        ui::button("ge_save", "保存"),
+        ui::primary_button("ge_save", "保存"),
         ui::button("ge_cancel", "取消"),
     ]));
-    json!({ "type": "card", "width": 560.0, "children": rows })
+    ui::vstack(rows)
 }
 
 fn kind_zh(kind: &str) -> &'static str {
@@ -1445,28 +1471,21 @@ fn rule_editor(st: &State, d: &RuleDraft) -> Value {
         "every" => "定时",
         _ => "每步",
     };
-    let mut rows = vec![
-        ui::label(if d.id == 0 {
-            "新增规则"
-        } else {
-            "编辑规则"
-        }),
-        ui::hstack(vec![
-            ui::label("名称"),
-            ui::text_edit("re_name", d.name.clone()),
-            ui::label("触发"),
-            ui::combo(
-                "re_when",
-                when_label,
-                vec![
-                    "每步".to_owned(),
-                    "点被写入".to_owned(),
-                    "点变化".to_owned(),
-                    "定时".to_owned(),
-                ],
-            ),
-        ]),
-    ];
+    let mut rows = vec![ui::hstack(vec![
+        ui::label("名称"),
+        ui::text_edit("re_name", d.name.clone()),
+        ui::label("触发"),
+        ui::combo(
+            "re_when",
+            when_label,
+            vec![
+                "每步".to_owned(),
+                "点被写入".to_owned(),
+                "点变化".to_owned(),
+                "定时".to_owned(),
+            ],
+        ),
+    ])];
     match d.when.as_str() {
         "write" | "change" => rows.push(ui::hstack(vec![
             ui::label("点"),
@@ -1494,10 +1513,13 @@ fn rule_editor(st: &State, d: &RuleDraft) -> Value {
         ui::text_edit("re_cool", d.cooldown.clone()),
         ui::dim("ms"),
         ui::checkbox("re_once", "只触发一次", d.once),
-        ui::button("re_save", "保存"),
+    ]));
+    rows.push(ui::separator());
+    rows.push(ui::hstack(vec![
+        ui::primary_button("re_save", "保存"),
         ui::button("re_cancel", "取消"),
     ]));
-    json!({ "type": "card", "width": 640.0, "children": rows })
+    ui::vstack(rows)
 }
 
 // ==================== 事件 ====================
@@ -1512,6 +1534,15 @@ pub extern "C" fn snp_protocol_event(_idx: u32, session: u64, ptr: u32, len: u32
     let Some(st) = map.get_mut(&session) else {
         return;
     };
+    if handle_event(st, &ev) {
+        let cfg = serde_json::to_string(&st.to_json()).unwrap_or_default();
+        host::save_config(session, &cfg);
+        host::repaint();
+    }
+}
+
+/// 处理一个界面事件，返回值表示是否需要把配置写回宿主。
+fn handle_event(st: &mut State, ev: &abi::UiEvent) -> bool {
     let value = ev.value.clone().unwrap_or(Value::Null);
     let mut persist = true;
     match ev.id.as_str() {
@@ -1778,11 +1809,7 @@ pub extern "C" fn snp_protocol_event(_idx: u32, session: u64, ptr: u32, len: u32
         }
         _ => persist = false,
     }
-    if persist {
-        let cfg = serde_json::to_string(&st.to_json()).unwrap_or_default();
-        host::save_config(session, &cfg);
-        host::repaint();
-    }
+    persist
 }
 
 fn parse_tail(id: &str, prefix: &str) -> u32 {
@@ -2298,5 +2325,62 @@ mod tests {
         assert_eq!(r.trigger, Trigger::OnChange("水箱液位".into()));
         assert_eq!(r.cond, "水箱液位 >= 液位上限");
         assert_eq!(r.actions, "set 水箱液位 = 0");
+    }
+
+    #[test]
+    fn point_editor_is_a_modal() {
+        let mut st = with_points();
+        // 点卡片上的「编辑」→ 内容渲染成弹框，不再是顶部内联表单
+        assert!(handle_event(&mut st, &abi::UiEvent::click("pt_edit_1")));
+        let tree = build_ui(&st).to_string();
+        assert!(tree.contains("\"modal\""), "编辑点位应渲染成弹框");
+        assert!(tree.contains("编辑点位"), "弹框标题应带动作");
+        assert!(tree.contains("pe_name"), "弹框里要有名称输入");
+        // 关闭（标题栏 ×、点遮罩、取消按钮都是这个 id）→ 弹框消失
+        assert!(handle_event(&mut st, &abi::UiEvent::click("pe_cancel")));
+        assert!(!build_ui(&st).to_string().contains("\"modal\""));
+    }
+
+    #[test]
+    fn generator_params_hidden_for_static() {
+        let mut st = with_points();
+        // 液位 的生成器默认是「固定」，没有参数可填
+        handle_event(&mut st, &abi::UiEvent::click("pt_gen_1"));
+        let tree = build_ui(&st).to_string();
+        assert!(!tree.contains("ge_params"), "固定值不该有参数输入框");
+        assert!(tree.contains("改值请回点位"), "{tree}");
+
+        handle_event(
+            &mut st,
+            &abi::UiEvent {
+                id: "ge_kind".into(),
+                kind: "combo".into(),
+                value: Some(Value::from("积分")),
+            },
+        );
+        let tree = build_ui(&st).to_string();
+        assert!(tree.contains("ge_params"), "积分需要填参数");
+        assert!(tree.contains("速率/秒"), "应给出参数示例");
+    }
+
+    #[test]
+    fn other_editors_are_modals_too() {
+        let mut st = with_points();
+        handle_event(&mut st, &abi::UiEvent::click("pt_gen_1"));
+        let tree = build_ui(&st).to_string();
+        assert!(tree.contains("\"modal\""));
+        assert!(tree.contains("值生成器"), "{tree}");
+        assert!(tree.contains("ge_kind"));
+
+        handle_event(&mut st, &abi::UiEvent::click("ge_cancel"));
+        assert!(!build_ui(&st).to_string().contains("\"modal\""));
+
+        handle_event(&mut st, &abi::UiEvent::click("rule_add"));
+        let tree = build_ui(&st).to_string();
+        assert!(tree.contains("\"modal\""));
+        assert!(tree.contains("新增规则"));
+        assert!(tree.contains("re_actions"));
+        handle_event(&mut st, &abi::UiEvent::click("re_cancel"));
+        assert!(!build_ui(&st).to_string().contains("\"modal\""));
     }
 }

@@ -216,6 +216,10 @@ cargo run --release
 |---|---|
 | ![插件管理](docs/screenshot-plugin-manager.png) | ![Modbus 从站面板](docs/screenshot-plugin-panel.png) |
 
+点位、值生成器、规则都在弹框里编辑（× 或 Esc 关闭，点遮罩不关闭）：
+
+![点位编辑弹框](docs/screenshot-plugin-edit.png)
+
 工具下拉里，插件工具和内置工具并列（没有单独分组）：
 
 ![工具插件](docs/screenshot-tool-plugins.png)
@@ -229,8 +233,8 @@ cargo build --release --target wasm32-wasip1
 # 把 manifest.json + plugin.wasm 打成 zip 即可安装
 ```
 
-接口、manifest 格式、JSON UI 节点（含 `tabs` / `text_area` / 表格勾选单元格）见
-[docs/plugin-design.md](docs/plugin-design.md)。
+接口、manifest 格式、JSON UI 节点（`tabs` / `card` / `flow` / `modal` / `text_area` / 表格勾选单元格）
+见 [docs/plugin-design.md](docs/plugin-design.md)。
 
 ### 插件发布（CI）
 

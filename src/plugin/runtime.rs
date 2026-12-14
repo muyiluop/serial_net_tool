@@ -995,8 +995,17 @@ mod tests {
         assert!(flat.contains("还没有点位"), "空表应有提示");
 
         // 通过界面新增一个 U16 点位（液位 → 保持寄存器 0）
+        manager.event(
+            "modbus_sim",
+            "modbus",
+            key,
+            &json!({ "id": "pt_add", "kind": "click" }),
+        );
+        let ui = manager.ui("modbus_sim", "modbus", key).unwrap();
+        let flat = serde_json::to_string(&ui).unwrap();
+        assert!(flat.contains("\"modal\""), "点位编辑应弹框：{flat}");
+        assert!(flat.contains("pe_name"), "弹框里应有名称输入");
         for ev in [
-            json!({ "id": "pt_add", "kind": "click" }),
             json!({ "id": "pe_name", "kind": "text", "value": "液位" }),
             json!({ "id": "pe_addr", "kind": "text", "value": "0" }),
             json!({ "id": "pe_save", "kind": "click" }),
@@ -1007,6 +1016,7 @@ mod tests {
         let flat = serde_json::to_string(&ui).unwrap();
         assert!(flat.contains("液位"), "保存后应出现点位卡片");
         assert!(flat.contains("\"card\""), "点位用卡片展示");
+        assert!(!flat.contains("\"modal\""), "保存后弹框应关闭");
 
         // 写单寄存器 → 再读回来
         let mut write = vec![0x01, 0x06, 0x00, 0x00, 0x12, 0x34];

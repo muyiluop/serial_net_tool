@@ -3,7 +3,7 @@
 mod config_dialog;
 mod config_form;
 mod dialogs;
-mod icons;
+pub(crate) mod icons;
 mod layout;
 mod mqtt_panel;
 mod params;

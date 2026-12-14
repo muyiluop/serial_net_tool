@@ -108,6 +108,7 @@ impl DType {
 }
 
 /// 字节序 / 字序（只对 1–2 个寄存器的类型有意义）。
+#[allow(clippy::upper_case_acronyms)] // ABCD/CDAB/BADC/DCBA 是 Modbus 里的通用写法
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum WordOrder {
     /// 单个寄存器，高字节在前
@@ -317,6 +318,7 @@ impl Gen {
             "random" => "下限 上限 间隔ms，例：0 1000 500",
             "counter" => "步长 下限 上限，例：1 0 65535",
             "follow" => "增益 偏移，源点用「跟随点」选择",
+            "static" => "值固定不变，改值请回点位「编辑」里改当前值",
             _ => "",
         }
     }

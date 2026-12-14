@@ -203,6 +203,26 @@ pub mod ui {
         json!({"type": "separator"})
     }
 
+    /// 弹框：遮罩 + 居中窗口，用于编辑表单这类「占用一小会儿」的内容。
+    ///
+    /// `close` 是关闭时（点标题栏 ×、按 Esc）回传的控件 id，一般填「取消」按钮的 id。
+    pub fn modal(
+        id: &str,
+        title: impl Into<String>,
+        width: f64,
+        close: &str,
+        content: Value,
+    ) -> Value {
+        json!({
+            "type": "modal",
+            "id": id,
+            "title": title.into(),
+            "width": width,
+            "close": close,
+            "children": [content],
+        })
+    }
+
     /// 页签容器：`items` 为 `(id, 显示名, 内容节点)`。
     pub fn tabs(id: &str, value: &str, items: Vec<(String, String, Value)>) -> Value {
         let items: Vec<Value> = items
